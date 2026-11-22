@@ -89,17 +89,17 @@ Phase 1 only requires a **minimal running application and database**, not workin
 - Docker with Docker Compose (`docker compose`)
 - For development **outside Docker**: Node.js **24.11.0** and **npm**
 
-The Docker setup is intended to run the **NestJS application** and **PostgreSQL database** together. You do not need a local PostgreSQL installation when using Compose.
+The Docker setup runs the **NestJS application** and **PostgreSQL database** together. You do not need a local Node.js or PostgreSQL installation when using Compose.
 
-**Once the Phase 1 Docker files are merged**, clone the private repository using the URL from GitHub's **Code** menu, create your local environment file, and then start the stack:
+With Docker running, clone the private repository using the URL from GitHub's **Code** menu and start the stack. No environment file or setup script is required:
 
 ```bash
 git clone <repository-url>
 cd <repository-directory>
-cp .env.example .env
-# Review .env, then start the services
 docker compose up --build
 ```
+
+Once the API starts, open [http://localhost:3000/](http://localhost:3000/) in your browser. The current starter returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
 
 To inspect or stop the stack:
 
@@ -111,32 +111,34 @@ docker compose down
 
 ### Environment configuration
 
-The application reads its listening port from **`PORT`**; the port must not be hard-coded in the NestJS application. The team will keep a safe, non-secret **`.env.example`** under version control. Each developer copies it to an ignored `.env` file and adjusts the values for their environment.
+The application reads its listening port from **`PORT`**. Compose provides defaults for local development, including a disposable database password. These defaults are for the simulated local project, not production deployment.
 
-Proposed development environment-variable names:
+An `.env` file is **optional**. To override the defaults, create one using `.env.example` as a reference. For example, change `PORT` if host port `3000` is already occupied. PostgreSQL is available to the API on the internal Docker network and does not publish a host port.
+
+Development environment variables:
 
 | Variable | Meaning | Example |
 | --- | --- | --- |
 | `PORT` | HTTP port for NestJS | `3000` |
-| `DB_HOST` | PostgreSQL hostname | `postgres` (Compose service name) |
-| `DB_PORT` | PostgreSQL port | `5432` |
+| `DB_HOST` | PostgreSQL hostname inside Compose; fixed by Compose | `postgres` |
+| `DB_PORT` | PostgreSQL port inside Compose; fixed by Compose | `5432` |
 | `DB_NAME` | Application database | `paylink` |
 | `DB_USER` | Database user | `paylink` |
-| `DB_PASSWORD` | Local development database password | Set locally; never a real production secret |
+| `DB_PASSWORD` | Local development database password | `change-me-local-only` |
 
-> These variable names are the **team's proposed configuration contract** for the Phase 1 skeleton. Wire the actual NestJS database configuration and Docker Compose service names to match them; they are not yet verified against running code. The port number `3000` is an example, **not a fixed requirement**.
+> Compose supplies the database settings to the API, but TypeORM integration is not implemented yet. PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the password in `.env` does not change the existing database user's password.
 
 ### Health check
 
-The Phase 1 application skeleton will expose **`GET /health`** for a simple readiness check. Once the application is running, call:
+Compose currently checks the API's existing **`GET /`** route and uses `pg_isready` for PostgreSQL. Open the API URL in a browser or, optionally, run:
 
 ```bash
-curl http://localhost:3000/health
+curl http://localhost:3000/
 ```
 
-This example assumes `PORT=3000`; replace `3000` with the actual value in your local `.env`. A successful HTTP response confirms the API is reachable. Whether the endpoint also checks database availability should be made explicit in its implementation and tests.
+This example uses the default `PORT=3000`; adjust it if overridden. A successful HTTP response confirms the API is reachable, not that it can perform database operations.
 
-> **Implementation status:** The health route and exact npm scripts are *planned* until the relevant code is merged. Never commit `.env`, passwords or real personal data. Only commit safe placeholders in `.env.example`.
+> **Implementation status:** The dedicated `GET /health` route and TypeORM integration are still planned. Keep `.env`, real credentials and real personal data out of Git.
 
 ## Repository guide
 
@@ -180,7 +182,7 @@ Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequenc
 - **Phase 2 quality goals:** at least **70% domain-logic line coverage**, and automated tests for all **eight hard cases** in the brief.
 - **Release tags:** `phase-1` and `final`. The lecturer grades the repository content **at the relevant tag**, not commits added afterward.
 
-Before creating `phase-1`, verify that a teammate can clone the repository, configure `.env` from `.env.example`, start the app with `docker compose up`, reach `GET /health`, and see a **green CI run for the tag**.
+Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`. The planned `GET /health` endpoint and a **green CI run for the tag** remain release checks to complete.
 
 
 ## Project documents
