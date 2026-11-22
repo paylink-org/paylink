@@ -1,0 +1,202 @@
+@startuml
+title PayLink — Domain class model
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+package "Accounts and Wallet" {
+  class Account {
+    id: AccountId
+    name: Text
+    phone: PhoneNumber
+    email: EmailAddress [0..1]
+    role: Customer | Agent | Admin | Support
+    verificationLevel: Basic | Verified
+    blocked: Boolean
+    blockedUntil: Timestamp [0..1]
+  }
+
+  class Wallet {
+    id: WalletId
+    availableBalance(): Money
+    heldBalance(): Money
+  }
+
+  class LedgerAccount {
+    id: LedgerAccountId
+    purpose: Wallet | FeeIncome
+  }
+
+  class LedgerEntry {
+    id: LedgerEntryId
+    bucket: Available | Held
+    amount: Money
+    direction: Debit | Credit
+    kind: LedgerEntryKind
+    reference: Reference
+    postedAt: Timestamp
+  }
+
+  class Hold {
+    id: HoldId
+    total: Money
+    status: Active | Captured | Released
+  }
+}
+
+package "Payment Processing" {
+  class Payment {
+    reference: PaymentReference
+    billerReference: ProviderReference [0..1]
+    state: PaymentState
+    billerAcknowledgedAt: Timestamp [0..1]
+  }
+
+  class BillQuote {
+    id: QuoteId
+    billInputs: BillInputs
+    amount: Money
+    fee: Money
+    total: Money
+  }
+
+  enum PaymentState {
+    Initiated
+    FundsHeld
+    SentToBiller
+    Unknown
+    Completed
+    Failed
+    Rejected
+    Refunded
+  }
+
+  class PaymentStateChange {
+    from: PaymentState
+    to: PaymentState
+    at: Timestamp
+    reason: Text
+  }
+
+  class IdempotencyRecord {
+    key: IdempotencyKey
+    originalResult: PaymentResult
+  }
+}
+
+package "Biller Catalog" {
+  class Biller {
+    code: BillerCode
+    active: Boolean
+  }
+
+  class BillerService {
+    code: ServiceCode
+    requiredFields: FieldDefinition[]
+    feeRuleKey: FeeRuleKey
+    active: Boolean
+  }
+}
+
+package "Biller Integration" {
+  interface BillerGateway {
+    capabilities(): BillerCapabilities
+    inquire(request: InquiryRequest): InquiryResult
+    submit(request: PaymentRequest): ProviderOutcome
+    queryStatus(reference: ProviderReference): ProviderOutcome
+  }
+
+  class BillerAdapterRegistry {
+    adapterFor(code: BillerCode): BillerGateway
+  }
+}
+
+package "Fees and Commissions" {
+  class "Money" as Money <<value object>> {
+    amount: ExactDecimal
+    currency: EGP
+  }
+
+  interface FeeStrategy {
+    feeFor(amount: Money): Money
+  }
+
+  class FeeCalculator <<domain service>> {
+    calculateFee(amount: Money, rule: FeeRuleKey, biller: BillerCode, date: Date): Money
+  }
+
+  class FixedFee
+  class PercentageWithMinimum
+  class TieredFee
+  class Promotion {
+    biller: BillerCode
+    startsOn: Date
+    endsOn: Date
+  }
+}
+
+package "Payment evidence" {
+  class AuditRecord {
+    actor: AccountId | System
+    occurredAt: Timestamp
+    reason: Text
+    reference: Reference
+  }
+
+  class NotificationDelivery {
+    eventId: EventId
+    channel: SMS | Push | Email
+    attempts: Integer
+    status: DeliveryStatus
+  }
+
+  class SettlementDifference {
+    billerCode: BillerCode
+    providerReference: ProviderReference
+    reason: Text
+  }
+}
+
+Account "1" -- "0..1" Wallet : owns
+Wallet "0..1" -- "1" LedgerAccount : uses
+LedgerAccount "1" -- "0..*" LedgerEntry : holds postings
+Wallet "1" -- "0..*" Hold : reserves funds
+LedgerEntry "0..*" --> "1" AuditRecord : evidenced by
+
+Payment "0..*" --> "1" Account : customer
+Payment "0..*" --> "0..1" Account : acting agent
+Payment "1" -- "0..1" Hold : reserves total
+Payment "1" *-- "0..*" PaymentStateChange : history
+Payment "1" <-- "0..1" IdempotencyRecord : original attempt
+Payment "0..*" --> "1" BillQuote : retains quoted terms
+Payment "1" -- "0..*" NotificationDelivery : outcome updates
+SettlementDifference "0..*" --> "0..1" Payment : may match
+
+Biller "1" -- "0..*" BillerService : offers
+BillerAdapterRegistry ..> BillerGateway : selects configured adapter
+BillQuote "0..*" --> "1" BillerService : prices
+Promotion "0..*" --> "1" Biller : applies to
+FeeStrategy <|.. FixedFee
+FeeStrategy <|.. PercentageWithMinimum
+FeeStrategy <|.. TieredFee
+FeeCalculator ..> FeeStrategy : applies selected rule
+FeeCalculator ..> Promotion : checks override
+
+note bottom of Wallet
+  Both balances are sums of ledger postings.
+  A hold debits Available and credits Held.
+  A release reverses those postings.
+end note
+
+note bottom of BillQuote
+  Quote total = amount + fee.
+  The recorded quote fee survives later rule edits (D-19).
+  An active, biller-specific promotion overrides the fee.
+end note
+
+note top of PaymentState
+  Only requirements §4 transitions apply.
+  Acknowledgement is payment metadata (D-05).
+end note
+@enduml

@@ -1,0 +1,75 @@
+@startuml
+title PayLink — Use cases
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+actor Customer
+actor Agent
+actor Admin
+actor "Support employee" as Support
+actor "External biller" as Biller
+actor "Notification provider" as Channel
+
+rectangle "PayLink backend" {
+  package "Wallet and payments" {
+    usecase "Register\nUS-01" as Register
+    usecase "View wallet and ledger history\nUS-03, US-06" as ViewWallet
+    usecase "Top up the wallet\nUS-04, US-05" as TopUp
+    usecase "Browse active services\nUS-09" as Browse
+    usecase "Get a bill quote\nUS-10–US-14" as Quote
+    usecase "Pay a bill from the wallet\nUS-15–US-18, US-24–US-26, US-32" as Pay
+  }
+
+  package "Provider outcomes" {
+    usecase "Resolve biller outcomes\nUS-17, US-20–US-23, US-38" as Resolve
+    usecase "Return held funds after refusal\nUS-19, US-22" as Release
+    usecase "Deliver payment updates\nUS-29, US-30" as Notify
+    usecase "Reconcile settlement files\nUS-34" as Reconcile
+  }
+
+  package "Operations" {
+    usecase "Maintain billers and services\nUS-07, US-08" as Catalog
+    usecase "Upgrade customer verification\nUS-02" as Verify
+    usecase "Configure fees and limits\nUS-31" as Configure
+    usecase "Look up payment history\nUS-27" as Lookup
+    usecase "Block or unblock an account\nUS-28" as Block
+    usecase "Review settlement differences\nUS-34" as Differences
+    usecase "Request or review a completed-payment refund\nUS-35 (Could)" as ApprovedRefund
+    usecase "View daily totals\nUS-36 (Could)" as Totals
+  }
+}
+
+Customer -- Register
+Customer -- ViewWallet
+Customer -- TopUp
+Customer -- Browse
+Customer -- Quote
+Customer -- Pay
+Customer -- ApprovedRefund
+Agent -- TopUp : record cash for a customer
+Agent -- Quote
+Agent -- Pay : on behalf of a customer
+Admin -- Verify
+Admin -- Catalog
+Admin -- Configure
+Admin -- Totals
+Support -- Lookup
+Support -- Block
+Support -- Differences
+Support -- ApprovedRefund
+
+Quote -right- Biller : live inquiry where supported
+Pay -right- Biller : submit by reference
+Resolve -right- Biller : delayed callback or re-query
+Reconcile -right- Biller : settlement file
+Notify -right- Channel : SMS, push or email
+Customer -right- Notify : payment update
+Release ..> Resolve : <<extend>>\n[confirmed refusal]
+
+legend bottom
+  The customer wallet funds the payment. Eligible agents earn commission on completion.
+  US-33 requires auditing money movements
+  and administrative actions across use cases.
+endlegend
+@enduml
