@@ -241,7 +241,7 @@ Format: *As a … I want … so that …*, followed by acceptance criteria (`AC`
 - **Story:** As a customer on a slow network, I want a repeated request to have no extra effect.
 - **AC1:** **Given** a payment was submitted with key K, **when** the same request with K arrives again, **then** no new payment, hold or charge is created and the response returns the original payment result.
 - **AC2:** **Given** two identical requests with key K arrive at the same moment, **then** exactly one payment exists.
-- **AC3:** **Given** key K reused with a different payload, **then** the request is rejected as a conflict. *(Open, D-23)*
+- **AC3:** **Given** key K reused with a different payload, **then** the request is rejected as a conflict. *(D-23)*
 
 #### US-17 — Enforce the payment life cycle
 - **FR:** FR-11 · **Priority:** Must · **Module:** Payment Processing
@@ -295,7 +295,7 @@ Format: *As a … I want … so that …*, followed by acceptance criteria (`AC`
 - **AC2:** **Given** a second "success" callback for the same payment, **then** no second completion, fee, commission or notification occurs; the duplicate is ignored and logged.
 - **AC3:** **Given** a "failed" callback, **then** the payment becomes Failed and then Refunded.
 - **AC4:** **Given** a callback for an unknown reference, **then** it is rejected and logged with no state change.
-- **AC5:** **Given** a conflicting later callback (for example "failed" after "success"), **then** it is ignored, logged and flagged for support. *(Open, D-23)*
+- **AC5:** **Given** a conflicting later callback (for example "failed" after "success"), **then** it is ignored, logged and flagged for support. *(D-23)*
 - **AC6:** **Given** TopUpNet replied "accepted" and no callback arrives within 10 seconds, **then** the payment becomes Unknown and the hold stays; the re-queries of US-21 apply if TopUpNet can be queried by payment reference, otherwise the payment waits for reconciliation (US-34). *(D-24)*
 
 #### US-24 — Concurrent payments from one wallet
@@ -483,7 +483,7 @@ Questions found while analysing the requirements and writing the stories. *Raise
 | D-20 | What does "per day" mean for the daily limit? | The calendar day in Africa/Cairo time, not a rolling 24 hours | Matches how customers think of a day | AI assistant | Approved | US-25 |
 | D-21 | Where is the daily limit checked? | Once, in the fraud-check chain, before funds are held; identifying the customer and level happens earlier | Avoids duplicate checks and inconsistent results | AI assistant | Approved | US-25 |
 | D-22 | How are roles and access controlled? | Role-based access for customer, agent, support and admin; the mechanism is a design decision | Several stories restrict actions by role | AI assistant | Approved | US-02, US-07, US-27, US-28 |
-| D-23 | How are idempotency keys scoped, and how are conflicting repeats or late callbacks handled? | *Proposal:* a key is scoped to the customer; the same key with a different payload is rejected as a conflict; a conflicting later callback is ignored, logged and flagged for support | Prevents one customer's key from affecting another's payments | AI assistant | **Open** — to be confirmed by the architecture lead | US-16, US-23 |
+| D-23 | How are idempotency keys scoped, and how are conflicting repeats or late callbacks handled? | An idempotency key is scoped to the customer; reuse with a different payload is rejected as a conflict; a conflicting later callback is ignored, logged and flagged for support | Prevents one customer's key from affecting another's payments and makes conflicting outcomes visible to support | Team-approved | Approved | US-16, US-23 |
 | D-24 | How long does PayLink wait for the TopUpNet callback, and what happens when the wait expires? | Wait 10 seconds after the "accepted" acknowledgement; if no callback arrives, transition to Unknown, keep the hold, and apply the US-21 re-query schedule if TopUpNet supports status queries by payment reference; otherwise wait for reconciliation | Uses the established 10-second timeout and Unknown recovery rules without treating "accepted" as success | Team-approved | Approved | US-23 |
 
 Technical choices (programming language, framework, database, architecture style) are recorded in the architecture documents, not here.
