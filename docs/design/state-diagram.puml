@@ -1,0 +1,50 @@
+@startuml state-diagram
+title PayLink - Payment life cycle
+
+hide empty description
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F4F7FA
+  BorderColor #0B3D6B
+}
+
+' Source of truth: section 4 of requirements.md. Exactly 9 transitions, no extra states.
+
+[*] --> Initiated
+
+Initiated --> FundsHeld : fraud checks pass AND\nwallet has enough funds
+Initiated --> Rejected : fraud check fails OR\nfunds insufficient
+
+FundsHeld --> SentToBiller : request sent to biller
+
+SentToBiller --> Completed : biller confirms
+SentToBiller --> Failed : biller refuses
+SentToBiller --> Unknown : no answer within timeout\n(10 s for live billers)
+
+Unknown --> Completed : biller later confirms\n(callback, retry or settlement file)
+Unknown --> Failed : biller later refuses OR\nreconciliation finds no payment
+
+Failed --> Refunded : hold released to the wallet
+
+Completed --> [*]
+Rejected --> [*]
+Refunded --> [*]
+
+note right of Unknown
+  Money stays HELD.
+  Never refunded automatically:
+  only after Failed is established.
+end note
+
+note bottom of Failed
+  Not terminal: must pass through
+  hold release to reach Refunded.
+end note
+
+legend right
+  Terminal states: Completed, Rejected, Refunded
+  Not terminal: Failed, Unknown
+  TopUpNet "accepted" is NOT a state (decision D-05)
+  Refund of a Completed payment is a separate request, not a state (D-04)
+endlegend
+@enduml
