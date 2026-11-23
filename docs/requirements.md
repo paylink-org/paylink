@@ -296,7 +296,7 @@ Format: *As a … I want … so that …*, followed by acceptance criteria (`AC`
 - **AC3:** **Given** a "failed" callback, **then** the payment becomes Failed and then Refunded.
 - **AC4:** **Given** a callback for an unknown reference, **then** it is rejected and logged with no state change.
 - **AC5:** **Given** a conflicting later callback (for example "failed" after "success"), **then** it is ignored, logged and flagged for support. *(Open, D-23)*
-- **D-05 recommendation (pending team approval):** Start a configurable callback-wait timer when TopUpNet replies "accepted". If no callback arrives before it expires, transition the payment to **Unknown**, keep the hold, and start the existing US-21 re-query schedule; after three inconclusive re-queries, leave it **Unknown** for reconciliation. Confirm that TopUpNet supports re-querying by payment reference; if it does not, use reconciliation as the recovery path. Until the team approves this recommendation, the expiry behavior remains unresolved and this proposal is not an acceptance criterion.
+- **AC6:** **Given** TopUpNet replied "accepted" and no callback arrives within 10 seconds, **then** the payment becomes Unknown and the hold stays; the re-queries of US-21 apply if TopUpNet can be queried by payment reference, otherwise the payment waits for reconciliation (US-34). *(D-24)*
 
 #### US-24 — Concurrent payments from one wallet
 - **FR:** FR-5, FR-12 · **Hard case:** HC-4 · **Priority:** Must (core correctness rule) · **Module:** Accounts and Wallet, Payment Processing
@@ -465,7 +465,7 @@ Questions found while analysing the requirements and writing the stories. *Raise
 | D-02 | Does the amount used for single and daily limits include the service fee? | No: limits apply to the bill amount | The limit describes the payment itself; the fee is PayLink's own charge | AI assistant | Approved | US-25 |
 | D-03 | Which biller gets the promotion, and for which dates? | Both are configuration values; the test example is AquaCo, 1 to 31 December 2026, start and end inclusive | Keeps the business choice out of the code | AI assistant | Approved | US-14 |
 | D-04 | How are refunds of completed payments modelled, and what happens to the agent commission? | A refund of a Completed payment is a separate refund request; the payment stays Completed and the commission is reversed by a ledger entry. A Failed payment never paid a commission | Avoids adding a state to the payment life cycle | AI assistant | Approved | US-35 |
-| D-05 | How do TopUpNet's "accepted" reply, delayed callback and timeout map to the states? | "Accepted" is an acknowledgement attribute, not a state; the payment stays SentToBiller while awaiting the callback. The 10 s timeout applies to the initial reply. **Open:** callback-wait duration and expiry behavior. **Recommendation pending team approval:** start a configurable wait on "accepted"; on expiry transition to Unknown, keep the hold, and apply US-21 re-queries, then reconciliation. Confirm whether TopUpNet supports status re-query; otherwise use reconciliation directly | The brief specifies an asynchronous callback but does not define callback-wait expiry; the baseline marks O-07 open. The proposal reuses the allowed Unknown state, existing held-funds rule and recovery schedule without treating acceptance as success | AI assistant | **Open** — recommendation for team review | US-23 |
+| D-05 | How does TopUpNet's "accepted" reply map to the states? | "Accepted" is an acknowledgement attribute, not a state; the payment stays SentToBiller while awaiting the callback. The 10 s timeout applies to the initial reply | The life cycle has no "accepted" state, and "accepted" is not a confirmation | AI assistant | Approved | US-23 |
 | D-06 | What reconciliation capability is built? | Settlement-file import plus a difference report, designed so it can later move to an event-driven style | Smallest scope that satisfies the requirement and the planned evolution | AI assistant | Approved | US-34 |
 | D-07 | What evidence do non-functional requirements have in Phase 1? | Target, method and tool are documented; status is "not yet measured"; no unexecuted test is reported as passed | Honest reporting; the system needed to measure them comes in Phase 2 | AI assistant | Approved | §7 |
 | D-08 | Which fields are required to register? | Phone number (unique), name, optional email; no real personal data | Minimum needed to identify a customer | AI assistant | Approved | US-01 |
@@ -484,6 +484,7 @@ Questions found while analysing the requirements and writing the stories. *Raise
 | D-21 | Where is the daily limit checked? | Once, in the fraud-check chain, before funds are held; identifying the customer and level happens earlier | Avoids duplicate checks and inconsistent results | AI assistant | Approved | US-25 |
 | D-22 | How are roles and access controlled? | Role-based access for customer, agent, support and admin; the mechanism is a design decision | Several stories restrict actions by role | AI assistant | Approved | US-02, US-07, US-27, US-28 |
 | D-23 | How are idempotency keys scoped, and how are conflicting repeats or late callbacks handled? | *Proposal:* a key is scoped to the customer; the same key with a different payload is rejected as a conflict; a conflicting later callback is ignored, logged and flagged for support | Prevents one customer's key from affecting another's payments | AI assistant | **Open** — to be confirmed by the architecture lead | US-16, US-23 |
+| D-24 | How long does PayLink wait for the TopUpNet callback, and what happens when the wait expires? | Wait 10 seconds after the "accepted" acknowledgement; if no callback arrives, transition to Unknown, keep the hold, and apply the US-21 re-query schedule if TopUpNet supports status queries by payment reference; otherwise wait for reconciliation | Uses the established 10-second timeout and Unknown recovery rules without treating "accepted" as success | Team-approved | Approved | US-23 |
 
 Technical choices (programming language, framework, database, architecture style) are recorded in the architecture documents, not here.
 
@@ -494,3 +495,16 @@ Technical choices (programming language, framework, database, architecture style
 3. A basic web page or command-line client is enough; the backend is what matters.
 4. Currency is EGP only; amounts use exact decimals.
 5. NetCo batch integration is optional.
+
+## 11. Quality checks applied to this pack
+
+AI-drafted content is a proposal, not ground truth, so the pack was checked on six points. Re-run them after every edit.
+
+| Check | Question | Result |
+|---|---|---|
+| Correctness | Do the numbers and states match the agreed rules? | Fee, limit, timeout and retry values match §3.1; the states and transitions match §4 |
+| Completeness | Is anything ignored? | All 28 FRs and all 8 hard cases map to at least one story (§5, §8) |
+| Consistency | Do names agree? | State names are identical in §4 and in the stories; *wallet top-up* and *mobile top-up* are kept distinct |
+| Simplicity | Are there invented extras? | No extra payment states; no requirement beyond the agreed list except the Phase 2 change request (US-39) |
+| Traceability | Is each decision tied to a source? | Every story cites its FR or hard case; every decision in §9 lists the stories it affects |
+| Testability | Can each rule be checked? | Acceptance criteria use concrete values and boundaries, and business-rule values are listed in §3.1 |

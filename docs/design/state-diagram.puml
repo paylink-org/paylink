@@ -19,7 +19,7 @@ FundsHeld --> SentToBiller : request sent to biller
 
 SentToBiller --> Completed : biller confirms
 SentToBiller --> Failed : biller refuses
-SentToBiller --> Unknown : no answer within timeout\n(10 s for live billers)
+SentToBiller --> Unknown : no final outcome within timeout\n(10 s live response or TopUpNet callback wait; D-24)
 
 Unknown --> Completed : biller later confirms\n(callback, retry or settlement file)
 Unknown --> Failed : biller later refuses OR\nreconciliation finds no payment
