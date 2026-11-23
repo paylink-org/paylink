@@ -83,3 +83,19 @@ The build passed, although npm warned that some existing development dependencie
 
 **Scope:** This changes local startup only. The dedicated `/health` route and TypeORM integration remain unimplemented.
 
+## 2026-11-24 — ESLint checks
+
+**Tool:** OpenAI Codex
+
+**Prompts**
+
+> List the steps needed to check the project's linting with ESLint using `npm run lint:check`.
+
+> Start implementing those steps.
+
+**Response and changes:** Added an ESLint flat configuration for JavaScript and TypeScript, Node.js and Vitest globals, generated-file exclusions, and type-aware detection of unhandled promises. Preserved the existing allowance for explicit `any`. Replaced Oxlint dependencies and configuration, added `lint:fix`, and made `lint` delegate to `lint:check`. Added GitHub Actions checks for linting, building and unit tests, and documented the commands. Existing developer changes to the test scripts were preserved.
+
+**Verification:** `npm run lint:check`, `npm run build`, and `npm run test:ci` passed locally (one unit test). An in-memory ESLint check confirmed that an unhandled promise is rejected. GitHub Actions has not been run remotely. Existing NestJS development dependencies still report Node-version warnings during installation.
+
+**Developer decision:** The developer requested ESLint and authorized the listed implementation steps. No rejection or further correction was recorded for this work.
+

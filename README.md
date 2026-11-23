@@ -174,6 +174,10 @@ Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequenc
 
 ## CI, tests, and releases
 
+Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
+
+The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, and `npm run test:ci` on pushes and pull requests.
+
 - **Runtime and tooling:** use Node.js **24.11.0**, install dependencies with **npm**, and commit `package-lock.json` for reproducible installs.
 - **Database schema:** use **TypeORM migrations**, checked into Git; do not rely on automatic schema synchronization.
 - **Testing framework:** Vitest. NestJS often scaffolds Jest by default, so the project should explicitly configure Vitest rather than assuming the generated test setup already uses it.
