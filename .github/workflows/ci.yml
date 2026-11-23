@@ -8,6 +8,25 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_DB: paylink_test
+          POSTGRES_USER: paylink
+          POSTGRES_PASSWORD: test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U paylink -d paylink_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: test
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: paylink_test
+      DB_USER: paylink
+      DB_PASSWORD: test-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,3 +37,5 @@ jobs:
       - run: npm run lint:check
       - run: npm run build
       - run: npm run test:ci
+      - run: npm run migration:run
+      - run: npm run test:e2e

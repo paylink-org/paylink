@@ -99,3 +99,21 @@ The build passed, although npm warned that some existing development dependencie
 
 **Developer decision:** The developer requested ESLint and authorized the listed implementation steps. No rejection or further correction was recorded for this work.
 
+## 2026-11-24 — Application skeleton
+
+**Tool:** OpenAI Codex
+
+**Prompts**
+
+> Analyse the steps and details needed for the Phase 1 application skeleton.
+
+> Plan the tasks in the right order, without over-engineering.
+
+> Implement the tasks step by step.
+
+**Decision:** The plan was simplified to one `/health` readiness endpoint that includes PostgreSQL, using the existing application module and controller. A separate liveness endpoint and empty business modules were deferred. The developer authorized implementation of this plan; no additional rejection was recorded.
+
+**Changes:** Added validated configuration, a TypeORM PostgreSQL connection with bounded retries, graceful shutdown, and a database health check. Added shared database options and compiled migration commands without creating business tables. Updated Docker health checks, CI database integration checks, and the README. Direct Compose startup still requires no `.env` file.
+
+**Verification:** ESLint, the build, 13 unit tests and three PostgreSQL integration tests passed. Integration tests cover readiness, loss/recovery of the database connection, and connection cleanup on shutdown. The Docker stack built and became healthy with default settings. The compiled migration runner reported no pending migrations; revert reported no executed migrations. Stopping PostgreSQL produced HTTP 503 without database error details, and restarting it restored HTTP 200. Temporary test containers and volumes were removed afterward. Remote GitHub Actions remains unverified until these changes are pushed. Existing NestJS development dependency engine warnings remain.
+
