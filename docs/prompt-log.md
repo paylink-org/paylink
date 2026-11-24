@@ -167,4 +167,18 @@ The build passed, although npm warned that some existing development dependencie
 
 **Changes:** Added validated configuration, a TypeORM PostgreSQL connection with bounded retries, graceful shutdown, and a database health check. Added shared database options and compiled migration commands without creating business tables. Updated Docker health checks, CI database integration checks, and the README. Direct Compose startup still requires no `.env` file.
 
-**Verification:** ESLint, the build, 13 unit tests and three PostgreSQL integration tests passed. Integration tests cover readiness, loss/recovery of the database connection, and connection cleanup on shutdown. The Docker stack built and became healthy with default settings. The compiled migration runner reported no pending migrations; revert reported no executed migrations. Stopping PostgreSQL produced HTTP 503 without database error details, and restarting it restored HTTP 200. Temporary test containers and volumes were removed afterward. Remote GitHub Actions remains unverified until these changes are pushed. Existing NestJS development dependency engine warnings remain. 
+**Verification:** ESLint, the build, 13 unit tests and three PostgreSQL integration tests passed. Integration tests cover readiness, loss/recovery of the database connection, and connection cleanup on shutdown. The Docker stack built and became healthy with default settings. The compiled migration runner reported no pending migrations; revert reported no executed migrations. Stopping PostgreSQL produced HTTP 503 without database error details, and restarting it restored HTTP 200. Temporary test containers and volumes were removed afterward. Remote GitHub Actions remains unverified until these changes are pushed. Existing NestJS development dependency engine warnings remain.
+
+## 2026-11-24 — ER diagrams
+
+**Tool:** OpenAI Codex
+
+**Prompt:** Read the README, domain class diagram and project baseline; create ER diagrams extracted mainly from the class diagram and validate them against these sources for contradictions. Read other files as needed.
+
+**Changes:** Added a 17-table detailed PlantUML ER model and an overview that includes the same definitions. Added class-to-table mapping, constraints and validation notes, and linked the artifacts from the README. Reviewed the requirements, architecture, state diagram and payment/refund sequences as supporting sources.
+
+**Validation findings:** Requirements D-23/D-24 approve customer-scoped idempotency and the TopUpNet callback timeout, while older design notes still call these open. The baseline also retains open items now addressed by the README and approved requirements. The ER design follows those recorded decisions and documents the discrepancies without rewriting the source documents. Class-model gaps such as notification-attempt detail and settlement-file replay tracking remain explicit Phase 2 design work.
+
+**Verification:** Both diagrams rendered locally with PlantUML 1.2025.10 and were visually inspected; the overview's note suppression and relationship routing were corrected after the first render. A structural check confirmed all 17 persistent classes, 18 original associations with unchanged cardinalities, three documented added associations, 22 FK column types/targets, and the eight payment states/nine transitions. Local documentation links were checked. No application code, database tables or migrations changed; runtime payment guarantees were not tested.
+
+**Review status:** Generated for the requested design task; no subsequent team sign-off is claimed.

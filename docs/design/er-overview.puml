@@ -1,0 +1,11 @@
+@startuml er-overview
+!$overview = 1
+!include er-diagram.puml!0
+title PayLink - Entity relationship overview
+hide members
+legend bottom
+  Same 17 tables and relationships as er-diagram.puml.
+  || = exactly one; o| = zero or one; o{ = zero or many.
+  Detailed columns, constraints and source validation: er-design.md.
+endlegend
+@enduml
