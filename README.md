@@ -79,7 +79,7 @@ The team's internal target is **24 November 2026** for Phase 1, to leave a buffe
 
 ### Phase 1: what should run?
 
-Phase 1 only requires a **minimal running application and database**, not working payment flows. The application skeleton, Docker setup, and CI pipeline are being prepared as part of this phase.
+Phase 1 requires a **minimal running application and database**, not working payment flows. The skeleton connects to PostgreSQL through TypeORM, validates its configuration, and exposes database readiness at `GET /health`. Docker and the CI workflow are included.
 
 ## Getting started
 
@@ -99,7 +99,7 @@ cd <repository-directory>
 docker compose up --build
 ```
 
-Once the API starts, open [http://localhost:3000/](http://localhost:3000/) in your browser. The current starter returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
+Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
 
 To inspect or stop the stack:
 
@@ -126,19 +126,40 @@ Development environment variables:
 | `DB_USER` | Database user | `paylink` |
 | `DB_PASSWORD` | Local development database password | `change-me-local-only` |
 
-> Compose supplies the database settings to the API, but TypeORM integration is not implemented yet. PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the password in `.env` does not change the existing database user's password.
+> Compose supplies the database settings to TypeORM. PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the password in `.env` does not change the existing database user's password.
+
+Outside Compose, provide `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` through the environment or an optional `.env`. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535; `NODE_ENV` must be `development`, `test`, or `production`. Docker uses `NODE_ENV=production`. Invalid configuration stops startup.
 
 ### Health check
 
-Compose currently checks the API's existing **`GET /`** route and uses `pg_isready` for PostgreSQL. Open the API URL in a browser or, optionally, run:
+Compose checks **`GET /health`** for application/database readiness and uses `pg_isready` for PostgreSQL. Open the health URL in a browser or, optionally, run:
 
 ```bash
-curl http://localhost:3000/
+curl http://localhost:3000/health
 ```
 
-This example uses the default `PORT=3000`; adjust it if overridden. A successful HTTP response confirms the API is reachable, not that it can perform database operations.
+This example uses the default `PORT=3000`; adjust it if overridden. The endpoint performs a database query with a two-second health-check timeout. It returns HTTP `200` on success and `503` when database access fails. It is a readiness check, not a process-only liveness check. If PostgreSQL is unavailable during initial startup, the application retries the connection a bounded number of times and exits unsuccessfully. Shutdown hooks close the database pool when Docker stops the API.
 
-> **Implementation status:** The dedicated `GET /health` route and TypeORM integration are still planned. Keep `.env`, real credentials and real personal data out of Git.
+> **Implementation status:** Database connectivity and health checks are implemented. Business entities, payment flows, and business-table migrations remain future work. Keep `.env`, real credentials and real personal data out of Git.
+
+### Database migrations
+
+Schema synchronization and automatic startup migrations are disabled. No business-table migrations exist yet; add them after the ER design is approved.
+
+Create a migration locally after installing development dependencies:
+
+```bash
+npm run migration:create -- src/database/migrations/InitialSchema
+```
+
+Implement the generated migration, rebuild the API image, and run it explicitly:
+
+```bash
+docker compose up --build -d
+docker compose exec api npm run migration:run
+```
+
+`docker compose exec api npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run migration:run` with the appropriate database environment. Both the application and CLI share the connection options; migration commands load compiled files from `dist/database/`.
 
 ## Repository guide
 
@@ -163,7 +184,7 @@ This is the **intended** layout; some files will appear as team members complete
 │   ├── design/                  # Source diagrams, not screenshots
 │   └── adr/                     # Architecture decisions (later phase)
 ├── src/                         # NestJS hexagonal modules and adapters
-├── migrations/                  # TypeORM migrations (location subject to implementation)
+│   └── database/                 # Connection settings; future migrations/ lives here
 ├── test/                        # Optional integration / end-to-end tests
 └── vitest.config.*              # Vitest configuration (when added)
 ```
@@ -174,6 +195,10 @@ Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequenc
 
 ## CI, tests, and releases
 
+Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
+
+The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, `npm run test:ci`, `npm run migration:run`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database and check health, connection loss/recovery, and shutdown.
+
 - **Runtime and tooling:** use Node.js **24.11.0**, install dependencies with **npm**, and commit `package-lock.json` for reproducible installs.
 - **Database schema:** use **TypeORM migrations**, checked into Git; do not rely on automatic schema synchronization.
 - **Testing framework:** Vitest. NestJS often scaffolds Jest by default, so the project should explicitly configure Vitest rather than assuming the generated test setup already uses it.
@@ -182,7 +207,7 @@ Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequenc
 - **Phase 2 quality goals:** at least **70% domain-logic line coverage**, and automated tests for all **eight hard cases** in the brief.
 - **Release tags:** `phase-1` and `final`. The lecturer grades the repository content **at the relevant tag**, not commits added afterward.
 
-Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`. The planned `GET /health` endpoint and a **green CI run for the tag** remain release checks to complete.
+Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
 
 
 ## Project documents

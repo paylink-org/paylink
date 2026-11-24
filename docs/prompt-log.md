@@ -83,3 +83,37 @@ The build passed, although npm warned that some existing development dependencie
 
 **Scope:** This changes local startup only. The dedicated `/health` route and TypeORM integration remain unimplemented.
 
+## 2026-11-24 — ESLint checks
+
+**Tool:** OpenAI Codex
+
+**Prompts**
+
+> List the steps needed to check the project's linting with ESLint using `npm run lint:check`.
+
+> Start implementing those steps.
+
+**Response and changes:** Added an ESLint flat configuration for JavaScript and TypeScript, Node.js and Vitest globals, generated-file exclusions, and type-aware detection of unhandled promises. Preserved the existing allowance for explicit `any`. Replaced Oxlint dependencies and configuration, added `lint:fix`, and made `lint` delegate to `lint:check`. Added GitHub Actions checks for linting, building and unit tests, and documented the commands. Existing developer changes to the test scripts were preserved.
+
+**Verification:** `npm run lint:check`, `npm run build`, and `npm run test:ci` passed locally (one unit test). An in-memory ESLint check confirmed that an unhandled promise is rejected. GitHub Actions has not been run remotely. Existing NestJS development dependencies still report Node-version warnings during installation.
+
+**Developer decision:** The developer requested ESLint and authorized the listed implementation steps. No rejection or further correction was recorded for this work.
+
+## 2026-11-24 — Application skeleton
+
+**Tool:** OpenAI Codex
+
+**Prompts**
+
+> Analyse the steps and details needed for the Phase 1 application skeleton.
+
+> Plan the tasks in the right order, without over-engineering.
+
+> Implement the tasks step by step.
+
+**Decision:** The plan was simplified to one `/health` readiness endpoint that includes PostgreSQL, using the existing application module and controller. A separate liveness endpoint and empty business modules were deferred. The developer authorized implementation of this plan; no additional rejection was recorded.
+
+**Changes:** Added validated configuration, a TypeORM PostgreSQL connection with bounded retries, graceful shutdown, and a database health check. Added shared database options and compiled migration commands without creating business tables. Updated Docker health checks, CI database integration checks, and the README. Direct Compose startup still requires no `.env` file.
+
+**Verification:** ESLint, the build, 13 unit tests and three PostgreSQL integration tests passed. Integration tests cover readiness, loss/recovery of the database connection, and connection cleanup on shutdown. The Docker stack built and became healthy with default settings. The compiled migration runner reported no pending migrations; revert reported no executed migrations. Stopping PostgreSQL produced HTTP 503 without database error details, and restarting it restored HTTP 200. Temporary test containers and volumes were removed afterward. Remote GitHub Actions remains unverified until these changes are pushed. Existing NestJS development dependency engine warnings remain.
+
