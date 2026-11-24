@@ -1,0 +1,139 @@
+@startuml
+title PayLink — Pay a bill
+skinparam shadowing false
+skinparam maxMessageSize 170
+hide footbox
+
+actor "Customer or agent" as Actor
+boundary "PayLink API" as API
+control "Payment\nProcessing" as Payments
+participant "Biller Catalog\nand Fees" as QuoteRules
+participant "Fraud\nChecks" as Fraud
+participant "Accounts\nand Wallet" as Wallet
+participant "Biller\nIntegration" as Integration
+participant "External\nbiller" as Biller
+participant "Notifications" as Notify
+
+== Quote ==
+Actor -> API: Request a quote for a service
+API -> Payments: Authorized quote request
+Payments -> QuoteRules: Validate active service and inputs
+alt Live inquiry is supported
+  Payments -> Integration: Inquire using service and bill inputs
+  Integration -> Biller: Provider-specific inquiry
+  Biller --> Integration: Bill amount or inquiry error
+  Integration --> Payments: Normalized inquiry result
+  break Inquiry fails or times out
+    Payments --> API: Inquiry failed
+    API --> Actor: Show inquiry error
+  end
+else Service takes a customer-entered amount
+  Payments -> Payments: Use submitted amount
+end
+Payments -> QuoteRules: Calculate quoted fee and total
+QuoteRules --> Payments: Fee and total
+Payments -> Payments: Retain the billed amount, fee and total as a BillQuote
+Payments --> API: Quote ID, amount, fee, total
+API --> Actor: Show quote
+
+== Confirm ==
+Actor -> API: Confirm quote with idempotency key
+API -> Payments: Authorized payment request
+group Reserve transaction
+  Payments -> Payments: Find payment by idempotency key or atomically create Initiated payment\nwith the key, retained quote and unique reference
+  alt Same request already recorded
+    Payments -> Payments: Reuse original payment
+  else New request
+    Payments -> Wallet: Serialize spending for customer wallet
+    Payments -> QuoteRules: Recheck quoted biller and service availability
+    QuoteRules --> Payments: Availability status
+    alt Biller or service is disabled
+      Payments -> Payments: Initiated → Rejected with reason "biller unavailable"
+    else Biller and service are active
+      Payments -> Fraud: Evaluate account block, amount, daily limit and velocity
+      Fraud --> Payments: Pass or clear rejection reason
+      alt Fraud check rejects
+        Payments -> Payments: Initiated → Rejected with reason
+      else Checks pass
+        Payments -> Wallet: Reserve quote total if available
+        alt Wallet has sufficient funds
+          Wallet -> Wallet: Post Available debit, Held credit and audit
+          Wallet --> Payments: Hold recorded
+          Payments -> Payments: Initiated → FundsHeld
+        else Insufficient funds
+          Wallet --> Payments: Insufficient funds
+          Payments -> Payments: Initiated → Rejected with reason
+        end
+      end
+    end
+    opt Payment rejected
+      Payments -> Payments: Store rejection as original confirmation result
+    end
+  end
+end
+
+note over Payments
+  Conflicting key reuse and key scope are open (D-23).
+  Identical retries never create another payment or hold.
+end note
+
+alt Duplicate request or rejected payment
+  Payments -> Payments: Read original confirmation result once available
+  Payments --> API: Original confirmation result
+else New hold committed
+  Payments -> Integration: Dispatch bill amount by stable reference
+  Integration ->> Biller: Hand off provider request
+  Integration --> Payments: Request handed off
+  Payments -> Payments: FundsHeld → SentToBiller
+
+  alt Biller confirms
+    Biller -->> Integration: Confirmed
+    Integration --> Payments: Normalize success
+    group Commit success once
+      Payments -> Wallet: Capture hold and record fee income and any commission
+      Wallet -> Wallet: Append ledger postings and audit records
+      Payments -> Payments: SentToBiller → Completed with history
+    end
+    Payments ->> Notify: PaymentCompleted after commit
+    Payments -> Payments: Set confirmation result to Completed
+  else Biller refuses
+    Biller -->> Integration: Refusal
+    Integration --> Payments: Normalize failure and customer reason
+    ref over Payments, Notify : See sequence-refund.puml
+    Payments -> Payments: Set confirmation result to Refunded with reason
+  else Live request times out
+    Integration --> Payments: No answer within 10 seconds
+    Payments -> Payments: SentToBiller → Unknown (hold retained)
+    Payments -> Integration: Schedule eligible status re-queries
+    Payments -> Payments: Set confirmation result to Unknown (still processing)
+  else TopUpNet acknowledges
+    Biller -->> Integration: accepted
+    Integration --> Payments: Acknowledge original reference
+    Payments -> Payments: Record acknowledgement and stay SentToBiller
+    Payments -> Payments: Set confirmation result to SentToBiller (still processing)
+  end
+  Payments -> Payments: Store original confirmation result
+  Payments --> API: Confirmation result
+end
+API --> Actor: Return payment result
+
+opt Later biller evidence
+  Biller -->> Integration: Late reply, callback or re-query result
+  Integration -> Payments: Normalize late reply, callback or re-query result
+  Payments -> Payments: Correlate by reference and validate the transition
+  note over Payments, Notify
+    From SentToBiller or Unknown, confirmation reaches Completed once.
+    Verified refusal uses the failed-payment refund flow.
+    Duplicate success is logged without another charge or notice.
+    Unknown payments stay held until an outcome is verified.
+  end note
+end
+
+note over Integration, Biller
+  Re-query eligible Unknown payments at +1, +5 and +15 min (D-16).
+  Stop on a verified outcome.
+  After three inconclusive attempts, keep the hold for reconciliation.
+  For TopUpNet, 10 seconds applies to the initial reply.
+  TopUpNet callback expiry and re-query support remain open (D-05).
+end note
+@enduml

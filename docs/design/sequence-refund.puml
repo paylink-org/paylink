@@ -1,0 +1,58 @@
+@startuml
+title PayLink — Refund a failed payment
+skinparam shadowing false
+skinparam maxMessageSize 170
+hide footbox
+
+actor "Customer" as Customer
+participant "Biller Integration\nor Reconciliation" as Source
+control "Payment Processing" as Payments
+participant "Accounts and Wallet" as Wallet
+participant "Notifications" as Notify
+participant "Notification provider" as Channel
+
+Source -> Payments: Verified non-payment by reference\n(mapped refusal or definitive settlement result)
+
+group Refund transaction
+  Payments -> Payments: Lock payment and inspect history
+  alt Active hold and verified failure eligible for release
+    opt Payment is SentToBiller or Unknown
+      Payments -> Payments: Record transition to Failed and reason
+    end
+    Payments -> Wallet: Release active hold once
+    Wallet -> Wallet: Debit Held, credit Available by full total
+    Wallet -> Wallet: Append release postings and audit records
+    Wallet --> Payments: Hold released
+    Payments -> Payments: Failed → Refunded with history
+  else Already Refunded or outcome does not permit release
+    Payments -> Payments: Keep state and ledger as recorded
+  end
+end
+
+Payments --> Source: Current outcome
+opt This transaction committed a new refund
+  Payments ->> Notify: PaymentFailed after commit (reference, reason)
+  loop Deliver SMS and push independently
+    Notify -> Channel: Send failure message with clear reason
+    alt Delivery succeeds
+      Channel -->> Customer: Deliver notification
+      Notify -> Notify: Record delivered
+    else SMS delivery fails
+      Notify -> Notify: Record failure and schedule up to 3 retries
+    else Push delivery fails
+      Notify -> Notify: Record failure
+    end
+  end
+end
+
+note over Notify, Channel
+  Mark SMS undelivered only after all retries fail.
+  Retry results never change the payment or ledger.
+end note
+
+note over Payments, Wallet
+  A timeout without verified non-payment leaves funds held.
+  Failure creates no fee income or agent commission.
+  Ledger and refund state commit together.
+end note
+@enduml
