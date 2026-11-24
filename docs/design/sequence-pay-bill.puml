@@ -40,26 +40,34 @@ API --> Actor: Show quote
 Actor -> API: Confirm quote with idempotency key
 API -> Payments: Authorized payment request
 group Reserve transaction
-  Payments -> Payments: Claim or find idempotency key atomically
+  Payments -> Payments: Find payment by idempotency key or atomically create Initiated payment\nwith the key, retained quote and unique reference
   alt Same request already recorded
-    Payments -> Payments: Reuse original payment result
+    Payments -> Payments: Reuse original payment
   else New request
     Payments -> Wallet: Serialize spending for customer wallet
-    Payments -> Payments: Load quote and create Initiated payment with unique reference
-    Payments -> Fraud: Evaluate account block, amount, daily limit and velocity
-    Fraud --> Payments: Pass or clear rejection reason
-    alt Fraud check rejects
-      Payments -> Payments: Initiated → Rejected with reason
-    else Checks pass
-      Payments -> Wallet: Reserve quote total if available
-      alt Wallet has sufficient funds
-        Wallet -> Wallet: Post Available debit, Held credit and audit
-        Wallet --> Payments: Hold recorded
-        Payments -> Payments: Initiated → FundsHeld
-      else Insufficient funds
-        Wallet --> Payments: Insufficient funds
+    Payments -> QuoteRules: Recheck quoted biller and service availability
+    QuoteRules --> Payments: Availability status
+    alt Biller or service is disabled
+      Payments -> Payments: Initiated → Rejected with reason "biller unavailable"
+    else Biller and service are active
+      Payments -> Fraud: Evaluate account block, amount, daily limit and velocity
+      Fraud --> Payments: Pass or clear rejection reason
+      alt Fraud check rejects
         Payments -> Payments: Initiated → Rejected with reason
+      else Checks pass
+        Payments -> Wallet: Reserve quote total if available
+        alt Wallet has sufficient funds
+          Wallet -> Wallet: Post Available debit, Held credit and audit
+          Wallet --> Payments: Hold recorded
+          Payments -> Payments: Initiated → FundsHeld
+        else Insufficient funds
+          Wallet --> Payments: Insufficient funds
+          Payments -> Payments: Initiated → Rejected with reason
+        end
       end
+    end
+    opt Payment rejected
+      Payments -> Payments: Store rejection as original confirmation result
     end
   end
 end
@@ -70,7 +78,8 @@ note over Payments
 end note
 
 alt Duplicate request or rejected payment
-  Payments --> API: Original result or rejection reason
+  Payments -> Payments: Read original confirmation result once available
+  Payments --> API: Original confirmation result
 else New hold committed
   Payments -> Integration: Dispatch bill amount by stable reference
   Integration ->> Biller: Hand off provider request
@@ -86,23 +95,25 @@ else New hold committed
       Payments -> Payments: SentToBiller → Completed with history
     end
     Payments ->> Notify: PaymentCompleted after commit
-    Payments --> API: Completed result
+    Payments -> Payments: Set confirmation result to Completed
   else Biller refuses
     Biller -->> Integration: Refusal
     Integration --> Payments: Normalize failure and customer reason
     ref over Payments, Notify : See sequence-refund.puml
-    Payments --> API: Refunded result and reason
+    Payments -> Payments: Set confirmation result to Refunded with reason
   else Live request times out
     Integration --> Payments: No answer within 10 seconds
     Payments -> Payments: SentToBiller → Unknown (hold retained)
     Payments -> Integration: Schedule eligible status re-queries
-    Payments --> API: Unknown, still processing
+    Payments -> Payments: Set confirmation result to Unknown (still processing)
   else TopUpNet acknowledges
     Biller -->> Integration: accepted
     Integration --> Payments: Acknowledge original reference
     Payments -> Payments: Record acknowledgement and stay SentToBiller
-    Payments --> API: Still processing
+    Payments -> Payments: Set confirmation result to SentToBiller (still processing)
   end
+  Payments -> Payments: Store original confirmation result
+  Payments --> API: Confirmation result
 end
 API --> Actor: Return payment result
 

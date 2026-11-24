@@ -11,11 +11,21 @@ package "Accounts and Wallet" {
     name: Text
     phone: PhoneNumber
     email: EmailAddress [0..1]
-    role: Customer | Agent | Admin | Support
     verificationLevel: Basic | Verified
     blocked: Boolean
     blockedUntil: Timestamp [0..1]
   }
+
+  class Role {
+    id: RoleId
+    name: Text
+  }
+
+  class Permission {
+    code: PermissionCode
+  }
+
+  class RolePermission
 
   class Wallet {
     id: WalletId
@@ -25,7 +35,7 @@ package "Accounts and Wallet" {
 
   class LedgerAccount {
     id: LedgerAccountId
-    purpose: Wallet | FeeIncome
+    type: Wallet | FeeIncome
   }
 
   class LedgerEntry {
@@ -51,6 +61,8 @@ package "Payment Processing" {
     billerReference: ProviderReference [0..1]
     state: PaymentState
     billerAcknowledgedAt: Timestamp [0..1]
+    idempotencyKey: IdempotencyKey
+    originalResult: PaymentResult [0..1]
   }
 
   class BillQuote {
@@ -77,11 +89,6 @@ package "Payment Processing" {
     to: PaymentState
     at: Timestamp
     reason: Text
-  }
-
-  class IdempotencyRecord {
-    key: IdempotencyKey
-    originalResult: PaymentResult
   }
 }
 
@@ -158,6 +165,9 @@ package "Payment evidence" {
   }
 }
 
+Account "0..*" --> "1" Role : assigned role
+Role "1" -- "0..*" RolePermission : grants
+Permission "1" -- "0..*" RolePermission : is granted by
 Account "1" -- "0..1" Wallet : owns
 Wallet "0..1" -- "1" LedgerAccount : uses
 LedgerAccount "1" -- "0..*" LedgerEntry : holds postings
@@ -168,7 +178,6 @@ Payment "0..*" --> "1" Account : customer
 Payment "0..*" --> "0..1" Account : acting agent
 Payment "1" -- "0..1" Hold : reserves total
 Payment "1" *-- "0..*" PaymentStateChange : history
-Payment "1" <-- "0..1" IdempotencyRecord : original attempt
 Payment "0..*" --> "1" BillQuote : retains quoted terms
 Payment "1" -- "0..*" NotificationDelivery : outcome updates
 SettlementDifference "0..*" --> "0..1" Payment : may match
@@ -193,6 +202,12 @@ note bottom of BillQuote
   Quote total = amount + fee.
   The recorded quote fee survives later rule edits (D-19).
   An active, biller-specific promotion overrides the fee.
+end note
+
+note bottom of Payment
+  Claim the key when creating the payment.
+  Retain the first confirmation result for replays (US-16).
+  Key scope and conflict policy are open (D-23).
 end note
 
 note top of PaymentState
