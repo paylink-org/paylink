@@ -1,0 +1,246 @@
+@startuml er-diagram
+!$overview ?= 0
+title PayLink - Relational model (Phase 1 design)
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam linetype polyline
+skinparam packageStyle rectangle
+skinparam nodesep 65
+skinparam ranksep 75
+
+' Canonical table definitions; er-overview.puml reuses this diagram.
+' Source: class-diagram.puml. Mapping, constraints and validation: er-design.md.
+' UUID/JSONB choices and added persistence fields are proposals, not migrations.
+
+package "Accounts and Wallet" {
+  entity "Role\nroles" as Role {
+    * id : uuid <<PK>>
+    --
+    * name : text
+  }
+
+  entity "Permission\npermissions" as Permission {
+    * code : text <<PK>>
+  }
+
+  entity "RolePermission\nrole_permissions" as RolePermission {
+    * role_id : uuid <<PK, FK>>
+    * permission_code : text <<PK, FK>>
+  }
+
+  entity "Account\naccounts" as Account {
+    * id : uuid <<PK>>
+    --
+    * role_id : uuid <<FK>>
+    * name : text
+    * phone : text <<UQ>>
+    email : text
+    * verification_level : Basic | Verified
+    * blocked : boolean
+    blocked_until : timestamptz
+  }
+
+  entity "Wallet\nwallets" as Wallet {
+    * id : uuid <<PK>>
+    --
+    * account_id : uuid <<FK, UQ>>
+    * ledger_account_id : uuid <<FK, UQ>>
+  }
+
+  entity "LedgerAccount\nledger_accounts" as LedgerAccount {
+    * id : uuid <<PK>>
+    --
+    * type : Wallet | FeeIncome
+  }
+
+  entity "LedgerEntry\nledger_entries" as LedgerEntry {
+    * id : uuid <<PK>>
+    --
+    * ledger_account_id : uuid <<FK>>
+    * audit_record_id : uuid <<FK>>
+    * bucket : Available | Held
+    * amount : numeric
+    * direction : Debit | Credit
+    * kind : LedgerEntryKind
+    * reference : text
+    * posted_at : timestamptz
+    compensates_entry_id : uuid <<FK>>
+  }
+
+  entity "Hold\nholds" as Hold {
+    * id : uuid <<PK>>
+    --
+    * wallet_id : uuid <<FK>>
+    * payment_reference : text <<FK, UQ>>
+    * total : numeric
+    * status : Active | Captured | Released
+  }
+}
+
+package "Biller Catalog and Promotions" {
+  entity "Biller\nbillers" as Biller {
+    * code : text <<PK>>
+    --
+    * active : boolean
+  }
+
+  entity "BillerService\nbiller_services" as BillerService {
+    * biller_code : text <<PK, FK>>
+    * code : text <<PK>>
+    --
+    * required_fields : jsonb
+    * fee_rule_key : text
+    * active : boolean
+  }
+
+  entity "Promotion\npromotions" as Promotion {
+    * id : uuid <<PK>>
+    --
+    * biller_code : text <<FK>>
+    * starts_on : date
+    * ends_on : date
+  }
+}
+
+package "Payment Processing" {
+  entity "BillQuote\nbill_quotes" as BillQuote {
+    * id : uuid <<PK>>
+    --
+    * biller_code : text <<FK service>>
+    * service_code : text <<FK service>>
+    * bill_inputs : jsonb
+    * amount : numeric
+    * fee : numeric
+    * total : numeric
+  }
+
+  entity "Payment\npayments" as Payment {
+    * reference : text <<PK>>
+    --
+    * customer_account_id : uuid <<FK>>
+    agent_account_id : uuid <<FK>>
+    * quote_id : uuid <<FK>>
+    biller_reference : text
+    * state : PaymentState
+    biller_acknowledged_at : timestamptz
+    * idempotency_key : text
+    original_result : jsonb
+    * request_payload : jsonb
+    * created_at : timestamptz
+    --
+    UQ (customer_account_id, idempotency_key)
+  }
+
+  entity "PaymentStateChange\npayment_state_changes" as PaymentStateChange {
+    * id : uuid <<PK>>
+    --
+    * payment_reference : text <<FK>>
+    * from_state : PaymentState
+    * to_state : PaymentState
+    * at : timestamptz
+    * reason : text
+  }
+}
+
+package "Payment Evidence" {
+  entity "AuditRecord\naudit_records" as AuditRecord {
+    * id : uuid <<PK>>
+    --
+    actor_account_id : uuid <<FK>>
+    * occurred_at : timestamptz
+    * reason : text
+    * reference : text
+  }
+
+  entity "NotificationDelivery\nnotification_deliveries" as NotificationDelivery {
+    * id : uuid <<PK>>
+    --
+    * payment_reference : text <<FK>>
+    * event_id : text
+    * channel : SMS | Push | Email
+    * attempts : integer
+    * status : DeliveryStatus
+  }
+
+  entity "SettlementDifference\nsettlement_differences" as SettlementDifference {
+    * id : uuid <<PK>>
+    --
+    * biller_code : text <<FK>>
+    * provider_reference : text
+    payment_reference : text <<FK>>
+    * reason : text
+  }
+}
+
+Role ||--o{ Account : assigned role
+Role ||--o{ RolePermission : grants
+Permission ||--o{ RolePermission : granted by
+Account ||--o| Wallet : owns
+LedgerAccount ||--o| Wallet : used by
+LedgerAccount ||--o{ LedgerEntry : postings
+Wallet ||--o{ Hold : reserves
+AuditRecord ||--o{ LedgerEntry : evidences
+Account |o--o{ AuditRecord : actor
+LedgerEntry |o--o{ LedgerEntry : compensates
+
+Account ||--o{ Payment : customer
+Account |o--o{ Payment : acting agent
+Payment ||--o| Hold : reserves total
+Payment ||--o{ PaymentStateChange : history
+BillQuote ||--o{ Payment : retained terms
+Payment ||--o{ NotificationDelivery : outcome updates
+Payment |o--o{ SettlementDifference : may match
+
+Biller ||--o{ BillerService : offers
+BillerService ||--o{ BillQuote : prices
+Biller ||--o{ Promotion : applies to
+Biller ||--o{ SettlementDifference : reports
+
+!if $overview == 0
+note bottom of Wallet
+  Available and held balances are derived;
+  no balance columns are stored.
+  The hold wallet belongs to the payment customer.
+end note
+
+note bottom of LedgerEntry
+  Append-only; every entry has an audit record.
+  reference identifies a monetary operation;
+  it is not always a payment (e.g. wallet top-up).
+  Money is exact EGP, never floating point.
+end note
+
+note bottom of Payment
+  PaymentState: Initiated, FundsHeld, SentToBiller,
+  Unknown, Completed, Failed, Rejected, Refunded.
+  Only the nine baseline / requirements transitions apply.
+  Unknown retains an Active hold.
+  Customer-scoped key and payload comparison: D-23.
+  TopUpNet acknowledgement is metadata; timeout: D-24.
+end note
+
+note bottom of BillQuote
+  total = amount + fee; retain quoted terms (D-19).
+  (biller_code, service_code) references
+  biller_services (biller_code, code).
+end note
+
+note bottom of AuditRecord
+  NULL actor_account_id means System.
+  An account actor must reference an existing account.
+  Monetary amounts are available through ledger_entries.
+  Administrative actions need no ledger entry.
+end note
+
+legend bottom
+  PK = primary key; FK = foreign key; UQ = unique constraint.
+  * = NOT NULL; unmarked column = nullable.
+  Repeated PK markers form one composite primary key.
+  numeric = exact EGP decimal; timestamps = timestamptz.
+  LedgerEntryKind and DeliveryStatus remain domain types;
+  their complete value sets are not defined by the class model.
+  Proposed design, not deployed tables. See er-design.md.
+endlegend
+!endif
+@enduml

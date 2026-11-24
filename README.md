@@ -193,6 +193,8 @@ This is the **intended** layout; some files will appear as team members complete
 
 Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequence diagrams** (pay a bill and refund a failed payment), **payment state diagram**, and **ER diagram**. These must be stored as **PlantUML source files (`.puml`)** under `docs/design/`.
 
+The ER design includes a [detailed relational model](docs/design/er-diagram.puml), an [entity relationship overview](docs/design/er-overview.puml), and [mapping and validation notes](docs/design/er-design.md), including discrepancies found in the source documents.
+
 ## CI, tests, and releases
 
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
