@@ -1,11 +1,20 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { TerminusModule } from '@nestjs/terminus';
 import { validateEnvironment } from './config/environment.js';
 import { databaseOptions } from './database/options.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { HealthModule } from './health/health.module.js';
+import { AccountsWalletModule } from './modules/accounts-wallet/accounts-wallet.module.js';
+import { BillerCatalogModule } from './modules/biller-catalog/biller-catalog.module.js';
+import { PaymentProcessingModule } from './modules/payment-processing/payment-processing.module.js';
+import { BillerIntegrationModule } from './modules/biller-integration/biller-integration.module.js';
+import { FeesCommissionsModule } from './modules/fees-commissions/fees-commissions.module.js';
+import { FraudChecksModule } from './modules/fraud-checks/fraud-checks.module.js';
+import { NotificationsModule } from './modules/notifications/notifications.module.js';
+import { ReconciliationModule } from './modules/reconciliation/reconciliation.module.js';
+import { AuditModule } from './modules/audit/audit.module.js';
 
 @Module({
   imports: [
@@ -25,7 +34,16 @@ import { AppService } from './app.service.js';
         retryDelay: 1000,
       }),
     }),
-    TerminusModule,
+    HealthModule,
+    AccountsWalletModule,
+    BillerCatalogModule,
+    PaymentProcessingModule,
+    BillerIntegrationModule,
+    FeesCommissionsModule,
+    FraudChecksModule,
+    NotificationsModule,
+    ReconciliationModule,
+    AuditModule,
   ],
   controllers: [AppController],
   providers: [AppService],
