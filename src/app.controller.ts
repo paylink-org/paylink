@@ -1,33 +1,9 @@
-import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
-import {
-  HealthCheck,
-  HealthCheckService,
-  TypeOrmHealthIndicator,
-} from '@nestjs/terminus';
+import { Controller, Get } from '@nestjs/common';
 import { AppService } from './app.service.js';
 
 @Controller()
 export class AppController {
-  constructor(
-    private readonly appService: AppService,
-    private readonly health: HealthCheckService,
-    private readonly database: TypeOrmHealthIndicator,
-  ) {}
-
-  @Get('health')
-  @HealthCheck()
-  async checkHealth() {
-    try {
-      return await this.health.check([
-        () => this.database.pingCheck('database', { timeout: 2000 }),
-      ]);
-    } catch {
-      throw new ServiceUnavailableException({
-        status: 'error',
-        details: { database: { status: 'down' } },
-      });
-    }
-  }
+  constructor(private readonly appService: AppService) {}
 
   @Get()
   getHello(): string {

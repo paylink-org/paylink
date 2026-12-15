@@ -183,8 +183,26 @@ This is the **intended** layout; some files will appear as team members complete
 │   ├── prompt-log.md            # Required AI usage log
 │   ├── design/                  # Source diagrams, not screenshots
 │   └── adr/                     # Architecture decisions (later phase)
-├── src/                         # NestJS hexagonal modules and adapters
-│   └── database/                 # Connection settings; future migrations/ lives here
+├── src/
+│   ├── app.module.ts             # Composition root
+│   ├── app.controller.ts         # Minimal application route
+│   ├── health/                   # Database readiness endpoint
+│   ├── common/                   # Shared types and framework-neutral helpers
+│   ├── config/                   # Environment validation
+│   ├── modules/
+│   │   ├── accounts-wallet/      # Accounts, wallets and ledger
+│   │   ├── biller-catalog/       # Biller and service configuration
+│   │   ├── payment-processing/   # Payment state machine and orchestration
+│   │   ├── biller-integration/   # Biller gateway and protocol adapters
+│   │   ├── fees-commissions/     # Fee and commission rules
+│   │   ├── fraud-checks/         # Limits, velocity and account blocks
+│   │   ├── notifications/        # SMS, email and push delivery
+│   │   ├── reconciliation/       # Settlement comparison and resolution
+│   │   └── audit/                # Immutable monetary and admin audit trail
+│   └── database/
+│       ├── data-source.ts        # Shared application/CLI connection
+│       ├── options.ts            # Shared connection options
+│       └── migrations/           # Versioned PostgreSQL migrations
 ├── test/                        # Optional integration / end-to-end tests
 └── vitest.config.*              # Vitest configuration (when added)
 ```

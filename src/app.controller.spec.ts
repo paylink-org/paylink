@@ -1,7 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
-import { HealthCheckService, TypeOrmHealthIndicator } from '@nestjs/terminus';
 
 describe('AppController', () => {
   let appController: AppController;
@@ -9,11 +8,7 @@ describe('AppController', () => {
   beforeEach(async () => {
     const app: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
-      providers: [
-        AppService,
-        { provide: HealthCheckService, useValue: { check: vi.fn() } },
-        { provide: TypeOrmHealthIndicator, useValue: { pingCheck: vi.fn() } },
-      ],
+      providers: [AppService],
     }).compile();
 
     appController = app.get<AppController>(AppController);
