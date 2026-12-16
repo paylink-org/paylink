@@ -182,3 +182,17 @@ The build passed, although npm warned that some existing development dependencie
 **Verification:** Both diagrams rendered locally with PlantUML 1.2025.10 and were visually inspected; the overview's note suppression and relationship routing were corrected after the first render. A structural check confirmed all 17 persistent classes, 18 original associations with unchanged cardinalities, three documented added associations, 22 FK column types/targets, and the eight payment states/nine transitions. Local documentation links were checked. No application code, database tables or migrations changed; runtime payment guarantees were not tested.
 
 **Review status:** Generated for the requested design task; no subsequent team sign-off is claimed.
+
+### S-02 · Daily settlement reconciliation
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Implement reconciliation from the handoff using clean architecture and cover the settlement scenarios with tests.
+
+**Answer summary** · Validate complete settlement files, compare exact amounts and provider references, and persist the daily report. Pass definitive evidence to Payment Processing. Cover contradictory, missing, malformed and replayed settlements.
+
+**Verdict** · Moved resolution decisions out of the PostgreSQL adapter so the application controls the workflow. PostgreSQL tests verified rollback and concurrent replay. Payment transitions use a simulator until wallet and ledger operations are available.

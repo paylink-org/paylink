@@ -15,6 +15,7 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main.js",
     "migration:create": "typeorm migration:create",
+    "reconcile": "node --env-file-if-exists=.env dist/modules/reconciliation/adapters/reconcile.cli.js",
     "migration:run": "node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js",
     "migration:revert": "node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:revert -d dist/database/data-source.js",
     "lint": "npm run lint:check",
