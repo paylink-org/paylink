@@ -99,7 +99,7 @@ cd <repository-directory>
 docker compose up --build
 ```
 
-Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
+Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Compose runs `api`, `notifications`, `reconciliation`, `redis` and `postgres`. The one-shot `migrate` service exits successfully before the application services start.
 
 To inspect or stop the stack:
 
@@ -144,7 +144,7 @@ This example uses the default `PORT=3000`; adjust it if overridden. The endpoint
 
 ### Database migrations
 
-Schema synchronization and automatic startup migrations are disabled. Apply both migrations before publishing events or importing settlements. Add further business tables after ER approval.
+Schema synchronization and per-process startup migrations are disabled. Compose runs migrations once through the dedicated `migrate` service. Add further business tables after ER approval.
 
 Create a migration locally after installing development dependencies:
 
@@ -152,18 +152,42 @@ Create a migration locally after installing development dependencies:
 npm run migration:create -- src/database/migrations/InitialSchema
 ```
 
-Implement the generated migration, rebuild the API image, and run it explicitly:
+Implement the generated migration and rebuild the shared image:
 
 ```bash
 docker compose up --build -d
-docker compose exec api npm run migration:run
 ```
 
 `docker compose exec api npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run migration:run` with the appropriate database environment. Both the application and CLI share the connection options; migration commands load compiled files from `dist/database/`.
 
+### Broker draft and outage test
+
+The [broker decision record](docs/design/payment-broker.md) covers the draft and outstanding integration gate. Compose selects the process with `PAYLINK_ROLE`. Running Nest directly without it retains the in-process Observer for local development and database tests.
+
+Run `npm run test:broker` with Docker running to start an isolated project, stop each worker in turn and verify recovery. It uses port 35439 by default. Set `BROKER_TEST_PORT` to select a free port.
+
+For a manual simulation, save this committed outcome as `outcome.json`. The CLI exercises the API publisher with synthetic data. It does not charge a wallet.
+
+```json
+{
+  "eventId": "event-1", "paymentReference": "PAY-1", "state": "Completed",
+  "biller": "AquaCo", "providerReference": "AQ-1", "businessDate": "2026-12-15",
+  "amountMinor": "2500", "feeMinor": "50", "phone": "010", "pushTarget": "device",
+  "email": "customer@example.test"
+}
+```
+
+```bash
+docker compose stop notifications
+docker compose exec -T api npm run payment:publish < outcome.json
+docker compose start notifications
+```
+
+In PowerShell use `Get-Content -Raw outcome.json | docker compose exec -T api npm run payment:publish` for the publish step. For a failure use a fresh event ID and payment reference, set `state` to `Failed` and supply a customer-facing `reason` in place of `feeMinor`.
+
 ### Payment notifications
 
-After committing a completed or failed payment, inject `PaymentEvents` and call `publishAfterCommit(outcome)` with a [PaymentOutcome](src/modules/payment-processing/payment-events.ts). Supply synthetic recipients, exact EGP minor units for completion and a customer-facing reason for failure. The in-process subscriber queues SMS, push and, when an address exists, email. The simulated provider emits each message to its local `messages` observable.
+After a successful commit, call `await paymentEvents.publishAfterCommit(outcome)` with a [PaymentOutcome](src/modules/payment-processing/payment-events.ts). The API sends independent BullMQ jobs to Redis. The Notifications worker queues SMS, push and optional email in PostgreSQL. The simulated provider emits each message to its local `messages` observable.
 
 PostgreSQL stores pending work and each attempt. SMS and email get three retries after failure. Set `NOTIFICATION_RETRY_INTERVAL_MS` to a positive integer to change the default 60,000 ms delay. Push gets one attempt. The worker resumes pending deliveries on startup. An outage before the subscriber saves an event requires replay from Payment Processing. The payment reference can gain its foreign key when the payments table exists.
 
@@ -192,9 +216,9 @@ The nightly job accepts one complete UTF-8 JSON file per biller and Cairo busine
 Run the import once the final file arrives. A scheduler can invoke the same command nightly. Support can retrieve the saved report independently with database access.
 
 ```bash
-docker compose cp settlement.json api:/tmp/settlement.json
-docker compose exec api npm run reconcile -- import /tmp/settlement.json
-docker compose exec api npm run reconcile -- report AquaCo 2026-12-15
+docker compose cp settlement.json reconciliation:/tmp/settlement.json
+docker compose exec reconciliation npm run reconcile -- import /tmp/settlement.json
+docker compose exec reconciliation npm run reconcile -- report AquaCo 2026-12-15
 ```
 
 The report lists matches with their original state, differences for review and evidence sent to Payment Processing. Replaying a file returns the saved report. A conflicting replacement or invalid file exits with an error and leaves the database unchanged.

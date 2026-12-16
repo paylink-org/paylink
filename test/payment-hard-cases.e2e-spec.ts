@@ -68,9 +68,8 @@ async function scenario(
 }
 
 it('HC5: an SMS outage exhausts four attempts without reversing a committed payment', async () => {
-  const { file, scope, paymentReference, readPayment } = await scenario(
-    PaymentState.Unknown,
-  );
+  const { file, scope, paymentReference, providerReference, readPayment } =
+    await scenario(PaymentState.Unknown);
   const provider = app.get(SimulatedProvider);
   const observations: ReturnType<typeof readPayment>[] = [];
   vi.spyOn(provider, 'send').mockImplementation((message) => {
@@ -82,11 +81,13 @@ it('HC5: an SMS outage exhausts four attempts without reversing a committed paym
   const committed = await readPayment();
   expect(committed).toEqual({ state: 'Completed', transitions: ['Completed'] });
   // The simulator persists the transition but has no event publisher yet.
-  app.get(PaymentEvents).publishAfterCommit({
+  await app.get(PaymentEvents).publishAfterCommit({
     state: PaymentState.Completed,
     eventId: randomUUID(),
     paymentReference,
     biller: scope.billerCode,
+    businessDate: scope.businessDate,
+    providerReference,
     amountMinor: 2500n,
     feeMinor: 100n,
     phone: '010',

@@ -1,4 +1,16 @@
 import { Module } from '@nestjs/common';
+import { DataSource } from 'typeorm';
+import { SimulatedSettlementPayments } from './modules/payment-processing/simulated-settlement-payments.js';
+import { BullModule } from '@nestjs/bullmq';
+import { role } from './config/runtime.js';
+import {
+  NotificationWorker,
+  ReconciliationWorker,
+} from './broker/payment-workers.js';
+import {
+  notificationQueue,
+  reconciliationQueue,
+} from './broker/payment-jobs.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { validateEnvironment } from './config/environment.js';
@@ -15,6 +27,30 @@ import { FraudChecksModule } from './modules/fraud-checks/fraud-checks.module.js
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { ReconciliationModule } from './modules/reconciliation/reconciliation.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
+
+const worker = role === 'notifications' || role === 'reconciliation';
+const core = [
+  HealthModule,
+  AccountsWalletModule,
+  BillerCatalogModule,
+  PaymentProcessingModule,
+  BillerIntegrationModule,
+  FeesCommissionsModule,
+  FraudChecksModule,
+  AuditModule,
+];
+const features = {
+  monolith: [...core, NotificationsModule, ReconciliationModule],
+  api: core,
+  notifications: [
+    NotificationsModule,
+    BullModule.registerQueue({ name: notificationQueue }),
+  ],
+  reconciliation: [
+    ReconciliationModule,
+    BullModule.registerQueue({ name: reconciliationQueue }),
+  ],
+};
 
 @Module({
   imports: [
@@ -34,18 +70,32 @@ import { AuditModule } from './modules/audit/audit.module.js';
         retryDelay: 1000,
       }),
     }),
-    HealthModule,
-    AccountsWalletModule,
-    BillerCatalogModule,
-    PaymentProcessingModule,
-    BillerIntegrationModule,
-    FeesCommissionsModule,
-    FraudChecksModule,
-    NotificationsModule,
-    ReconciliationModule,
-    AuditModule,
+    ...(role === 'monolith'
+      ? []
+      : [
+          BullModule.forRoot({
+            connection: {
+              host: process.env.REDIS_HOST ?? 'redis',
+              maxRetriesPerRequest: worker ? null : 1,
+            },
+          }),
+        ]),
+    ...features[role],
   ],
-  controllers: [AppController],
-  providers: [AppService],
+  controllers: worker ? [] : [AppController],
+  providers:
+    role === 'reconciliation'
+      ? [
+          {
+            provide: SimulatedSettlementPayments,
+            inject: [DataSource],
+            useFactory: (db: DataSource) =>
+              new SimulatedSettlementPayments(db.manager),
+          },
+          ReconciliationWorker,
+        ]
+      : role === 'notifications'
+        ? [NotificationWorker]
+        : [AppService],
 })
 export class AppModule {}

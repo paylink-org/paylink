@@ -246,3 +246,21 @@ The build passed, although npm warned that some existing development dependencie
 **Verdict** · Strengthened HC5 because checking a frozen event alone could miss a database reversal. The test now reads the simulated payment at each SMS attempt and after exhaustion. It supplies the event after commit until Payment Processing publishes it.
 
 **Evidence** · [PostgreSQL hard-case tests](../test/payment-hard-cases.e2e-spec.ts).
+
+### S-05 · Message broker draft
+
+**Date** 16 December 2026
+
+**Author and stage** Codex for Sharaf, Phase 2 architecture and testing
+
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Implement message broker separation for payment outcomes, run Notifications and Reconciliation independently, and cover the outage scenarios.
+
+**Answer summary** · Used NestJS BullMQ with separate Redis queues. Each worker validates its payload and waits for PostgreSQL before acknowledging the job. Reconciliation receives only the fields it needs.
+
+**Verdict** · Corrected the assumption that installing BullMQ also installs its Redis client. The first container test failed to publish. Adding ioredis explicitly restored publication. The simulation still needs a real post-commit payment producer.
+
+**Evidence** · [Decision record](design/payment-broker.md) and [Compose outage tests](../test/broker.compose-spec.ts).

@@ -1,20 +1,30 @@
+x-environment: &environment
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_NAME: ${DB_NAME:-paylink}
+  DB_USER: ${DB_USER:-paylink}
+  DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
+  REDIS_HOST: redis
+
+x-runtime: &runtime
+  image: ${COMPOSE_PROJECT_NAME}-api
+  pull_policy: never
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
 services:
   api:
+    <<: *runtime
     build: .
     environment:
+      <<: *environment
       PORT: ${PORT:-3000}
-      NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_NAME: ${DB_NAME:-paylink}
-      DB_USER: ${DB_USER:-paylink}
-      # Local development default; optional .env values override it.
-      DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
+      PAYLINK_ROLE: api
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
-    depends_on:
-      postgres:
-        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -27,6 +37,38 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 5
+
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: never
+    environment: *environment
+    command: ["npm", "run", "migration:run"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  notifications:
+    <<: *runtime
+    environment:
+      <<: *environment
+      PAYLINK_ROLE: notifications
+      NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
+
+  reconciliation:
+    <<: *runtime
+    environment:
+      <<: *environment
+      PAYLINK_ROLE: reconciliation
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 10
 
   postgres:
     image: postgres:17-bookworm
@@ -43,4 +85,5 @@ services:
       retries: 10
 
 volumes:
+  redis_data:
   postgres_data:

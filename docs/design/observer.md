@@ -57,7 +57,9 @@ The original subscription already delivered events. Moving it makes the lifecycl
 
 The design has two limits. RxJS calls subscribers synchronously, so this observer starts asynchronous persistence and returns immediately. A process crash or database outage before the insert can lose the event. PostgreSQL protects deliveries only after insertion. A transactional outbox would close that gap when the payment transaction exists. The shallow frozen copy protects today's scalar fields. Nested mutable fields would need a new copying policy.
 
-## Final code
+## Final code for task #38
+
+This excerpt describes the in-process implementation at commit `013e2b1`. The [broker draft](payment-broker.md) keeps that mode for direct local runs and uses separate consumers in Compose.
 
 The [publisher](../../src/modules/payment-processing/payment-events.ts) exposes a read-only stream of typed Completed and Failed outcomes. The payment use case must call `publishAfterCommit` only after a successful commit. The current payment module has no transaction implementation yet.
 
