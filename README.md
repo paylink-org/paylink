@@ -277,6 +277,12 @@ The GitHub Actions workflow runs dependency installation, `npm run lint:check`, 
 Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
 
 
+## Pattern-to-folder table
+
+| Pattern | Problem solved | Implementation folders |
+|---|---|---|
+| [Observer](docs/design/observer.md) | Deliver committed payment outcomes to Notifications while keeping provider retries outside the payment transaction. | Publisher [`src/modules/payment-processing/`](src/modules/payment-processing/) · Subscriber [`src/modules/notifications/adapters/`](src/modules/notifications/adapters/) |
+
 ## Project documents
 
 - **Primary source:** *PayLink Year Work Project - Student Brief* (provided by the professor).
