@@ -257,6 +257,11 @@ The ER design includes a [detailed relational model](docs/design/er-diagram.puml
 
 ## CI, tests, and releases
 
+With `DB_*` pointing to a PostgreSQL test database where the test user can create schemas, run the [HC5 and HC7 suite](test/payment-hard-cases.e2e-spec.ts) independently with `npm run test:e2e -- payment-hard-cases`. The full CI suite also discovers these cases.
+
+- **HC5** checks that a simulated payment stays Completed through four failed SMS attempts. The test publishes the outcome after the settlement transaction commits because the payment simulator does not yet publish events itself. Email and push succeed independently.
+- **HC7** checks the saved support report and payment history after importing and replaying a settlement that lists a Failed payment. It covers both an exact amount and a one-piaster mismatch.
+
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
 
 The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, `npm run test:ci`, `npm run migration:run`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database and check health, connection loss/recovery, and shutdown.

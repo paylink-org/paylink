@@ -212,3 +212,19 @@ The build passed, although npm warned that some existing development dependencie
 **Answer summary** · Validate complete settlement files, compare exact amounts and provider references, and persist the daily report. Pass definitive evidence to Payment Processing. Cover contradictory, missing, malformed and replayed settlements.
 
 **Verdict** · Moved resolution decisions out of the PostgreSQL adapter so the application controls the workflow. PostgreSQL tests verified rollback and concurrent replay. Payment transitions use a simulator until wallet and ledger operations are available.
+
+### S-04 · HC5 and HC7 integration tests
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 integration testing  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Implement the HC5 and HC7 hard cases from the handoff, follow the repository conventions and cover the relevant scenarios.
+
+**Answer summary** · Checked persisted payment state during an SMS outage and verified the support report for a Failed payment after settlement replay. Tested both matching and conflicting amounts.
+
+**Verdict** · Strengthened HC5 because checking a frozen event alone could miss a database reversal. The test now reads the simulated payment at each SMS attempt and after exhaustion. It supplies the event after commit until Payment Processing publishes it.
+
+**Evidence** · [PostgreSQL hard-case tests](../test/payment-hard-cases.e2e-spec.ts).
