@@ -198,3 +198,17 @@ The build passed, although npm warned that some existing development dependencie
 **Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
 
 **Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
+
+### S-02 · Daily settlement reconciliation
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Implement reconciliation from the handoff using clean architecture and cover the settlement scenarios with tests.
+
+**Answer summary** · Validate complete settlement files, compare exact amounts and provider references, and persist the daily report. Pass definitive evidence to Payment Processing. Cover contradictory, missing, malformed and replayed settlements.
+
+**Verdict** · Moved resolution decisions out of the PostgreSQL adapter so the application controls the workflow. PostgreSQL tests verified rollback and concurrent replay. Payment transitions use a simulator until wallet and ledger operations are available.
