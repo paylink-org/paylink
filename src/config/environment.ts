@@ -24,7 +24,18 @@ export function validateEnvironment(input: Record<string, unknown>) {
     throw new Error('NODE_ENV must be development, test, or production');
   }
 
+  const interval = String(input.NOTIFICATION_RETRY_INTERVAL_MS ?? 60000);
+  if (
+    !/^\d+$/.test(interval) ||
+    Number(interval) < 1 ||
+    Number(interval) > 2147483647
+  ) {
+    throw new Error(
+      'NOTIFICATION_RETRY_INTERVAL_MS must be a positive 32-bit integer',
+    );
+  }
   return {
+    NOTIFICATION_RETRY_INTERVAL_MS: Number(interval),
     NODE_ENV: String(nodeEnv),
     PORT: port('PORT', 3000),
     DB_HOST: required('DB_HOST'),

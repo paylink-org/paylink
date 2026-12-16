@@ -182,3 +182,19 @@ The build passed, although npm warned that some existing development dependencie
 **Verification:** Both diagrams rendered locally with PlantUML 1.2025.10 and were visually inspected; the overview's note suppression and relationship routing were corrected after the first render. A structural check confirmed all 17 persistent classes, 18 original associations with unchanged cardinalities, three documented added associations, 22 FK column types/targets, and the eight payment states/nine transitions. Local documentation links were checked. No application code, database tables or migrations changed; runtime payment guarantees were not tested.
 
 **Review status:** Generated for the requested design task; no subsequent team sign-off is claimed.
+
+## Phase 2 · Sharaf
+
+### S-01 · Payment notifications
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Read the Sharaf handoff and implement the first task. Follow the repository instructions, use clean architecture and cover the scenarios with tests.
+
+**Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
+
+**Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
