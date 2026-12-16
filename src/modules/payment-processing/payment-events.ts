@@ -27,6 +27,6 @@ export class PaymentEvents {
   readonly committed = this.outcomes.asObservable();
 
   publishAfterCommit(event: PaymentOutcome): void {
-    this.outcomes.next(event);
+    this.outcomes.next(Object.freeze({ ...event }));
   }
 }

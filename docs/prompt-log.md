@@ -198,3 +198,21 @@ The build passed, although npm warned that some existing development dependencie
 **Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
 
 **Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
+
+### S-03 · Observer for payment notifications
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation and testing  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Read the Sharaf handoff and implement task #38. Follow the repository instructions, apply clean architecture and clean code, and test all scenarios.
+
+**Answer summary** · Moved the existing RxJS subscription into a dedicated NestJS observer, published immutable payment snapshots and added six tests for subscriber independence, error recovery and shutdown.
+
+**Verdict** · Kept the existing publisher and corrected the failed-payment integration test. It previously called the notification service directly, so it could pass with a broken subscription. The revised test publishes the failure and verifies that replay produces only one delivery per channel.
+
+**Verification** · All 31 unit tests and 6 PostgreSQL integration tests passed. The publisher and observer reached 100% line and branch coverage. Payment transaction verification remains pending.
+
+**Evidence** · [Observer design and critique](design/observer.md), [observer tests](../src/modules/notifications/adapters/payment-outcome.observer.spec.ts) and [PostgreSQL integration tests](../test/notifications.e2e-spec.ts).
