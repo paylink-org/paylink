@@ -3,6 +3,7 @@ import type {
   BillerGateway,
   BillerPaymentResult,
 } from '../../biller-integration/domain/biller.gateway.js';
+import { agentCommissionMinor } from '../domain/commission.js';
 import { PaymentLifecycle } from '../domain/payment-lifecycle.js';
 import {
   decimalToMinor,
@@ -55,6 +56,8 @@ export interface PayBillDeps {
   events: Pick<PaymentEvents, 'publishAfterCommit'>;
   /** Configured biller timeout (BILLER_TIMEOUT_MS); adapters enforce it. */
   billerTimeoutMs: number;
+  /** Agent commission % of fee (AGENT_COMMISSION_PERCENT, FR-17). */
+  agentCommissionPercent?: number;
   now?: () => Date;
   referenceFactory?: () => string;
 }
@@ -240,10 +243,21 @@ export class PayBillService {
             feeMinor: payment.feeMinor,
           });
           if (payment.agentId && payment.commissionMinor > 0n) {
+            // Ledger entry is the wallet port's contract; idempotent
+            // per paymentReference, and this branch runs once under
+            // the row lock (duplicate settles return above).
             await this.deps.wallet.creditCommission(tx, {
               paymentReference: payment.reference,
               agentId: payment.agentId,
               commissionMinor: payment.commissionMinor,
+            });
+            await this.deps.audit.record(tx, {
+              actor: 'payment-orchestration',
+              action: 'agent.commission_credited',
+              paymentReference: payment.reference,
+              amountMinor: payment.commissionMinor,
+              reason: `commission for agent ${payment.agentId}`,
+              at,
             });
           }
           await this.deps.audit.record(tx, {
@@ -399,6 +413,20 @@ export class PayBillService {
     if (!customer) {
       throw new PayBillError('Customer not found', 404, 'CUSTOMER_NOT_FOUND');
     }
+    // Agent flow (FR-17): the agent must be a real account; limits and
+    // fraud below still use the CUSTOMER's verification level (US-32
+    // AC3), and the debit is always from the customer's wallet.
+    let agentBlocked = false;
+    if (cmd.agentId) {
+      const agent = await this.deps.customers.getCustomer(cmd.agentId);
+      if (!agent) {
+        throw new PayBillError('Agent not found', 404, 'AGENT_NOT_FOUND');
+      }
+      if (agent.role !== undefined && agent.role !== 'agent') {
+        throw new PayBillError('Account is not an agent', 422, 'NOT_AN_AGENT');
+      }
+      agentBlocked = agent.blocked;
+    }
     // HC2 guard: an active payment (FundsHeld/SentToBiller/Unknown) for
     // the same customer + biller + reference already owns this bill and
     // its hold. A retry under a NEW idempotency key returns that payment
@@ -413,7 +441,7 @@ export class PayBillService {
     if (activeBeforePricing) {
       return serializePayment(activeBeforePricing);
     }
-    const priced = await this.price(cmd, at);
+    const priced = await this.price(cmd, at, cmd.agentId);
     // Pricing may canonicalise biller code/reference (inquiry response);
     // re-check with the exact values that would be stored.
     const activeAfterPricing = await this.findActiveBill(
@@ -501,6 +529,21 @@ export class PayBillService {
             return payment;
           };
 
+          // Blocked-account check (FR-21): persisted Rejected outcome
+          // with a clear reason, no hold or charge. Applies to the
+          // customer and, in the agent flow, to the agent as well.
+          if (customer.blocked) {
+            return {
+              kind: 'created',
+              payment: await reject('account blocked'),
+            };
+          }
+          if (agentBlocked) {
+            return {
+              kind: 'created',
+              payment: await reject('agent account blocked'),
+            };
+          }
           const fraud = await this.deps.fraud.check({
             customerId: cmd.customerId,
             verificationLevel: customer.verificationLevel,
@@ -624,7 +667,11 @@ export class PayBillService {
     return this.deps.store.findActiveByBill(customerId, code, reference);
   }
 
-  private async price(cmd: InquiryCommand, at: Date): Promise<Priced> {
+  private async price(
+    cmd: InquiryCommand,
+    at: Date,
+    agentId?: string,
+  ): Promise<Priced> {
     if (!cmd.billerCode?.trim() || !cmd.billerReference?.trim()) {
       throw new PayBillError(
         'billerCode and billerReference are required',
@@ -729,7 +776,15 @@ export class PayBillService {
       billerReference,
       amountMinor,
       feeMinor: quote.feeMinor,
-      commissionMinor: quote.commissionMinor,
+      // Commission exists only in the agent flow and is derived from
+      // the fee at the configured percentage (US-32 AC4), never quoted
+      // by the fees module.
+      commissionMinor: agentId
+        ? agentCommissionMinor(
+            quote.feeMinor,
+            this.deps.agentCommissionPercent ?? 40,
+          )
+        : 0n,
       totalMinor: amountMinor + quote.feeMinor,
     };
   }

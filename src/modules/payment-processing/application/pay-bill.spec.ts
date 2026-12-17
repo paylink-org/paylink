@@ -248,7 +248,7 @@ function setup() {
     }),
   };
   const fees = {
-    quote: vi.fn(async () => ({ feeMinor: 250n, commissionMinor: 100n })),
+    quote: vi.fn(async () => ({ feeMinor: 250n })),
   };
   const catalogEntries: Record<string, object> = {
     ElectroCo: {
@@ -287,6 +287,7 @@ function setup() {
   const catalog = {
     getBiller: vi.fn(async (code: string) => catalogEntries[code] ?? null),
   };
+  const blockedAccounts = new Set<string>();
   const customers = {
     getCustomer: vi.fn(async (customerId: string) => ({
       customerId,
@@ -294,8 +295,24 @@ function setup() {
       phone: '01000000000',
       pushTarget: 'push-1',
       email: 'customer@example.com',
-      blocked: false,
+      blocked: blockedAccounts.has(customerId),
+      role: customerId.startsWith('agent')
+        ? ('agent' as const)
+        : ('customer' as const),
     })),
+    setBlocked: vi.fn(
+      async (_tx: unknown, cmd: { accountId: string; blocked: boolean }) => {
+        if (cmd.blocked) blockedAccounts.add(cmd.accountId);
+        else blockedAccounts.delete(cmd.accountId);
+        return {
+          customerId: cmd.accountId,
+          verificationLevel: 'Basic' as const,
+          phone: '01000000000',
+          pushTarget: 'push-1',
+          blocked: cmd.blocked,
+        };
+      },
+    ),
   };
   const audit = {
     record: vi.fn(async () => {
@@ -356,6 +373,7 @@ function setup() {
     fees,
     catalog,
     customers,
+    blockedAccounts,
     audit,
     gateway,
     events,
@@ -442,10 +460,13 @@ describe('pay happy path and rejections', () => {
     const result = await service.pay(payCmd());
     expect(result).toEqual({
       reference: 'pay-1',
+      customerId: 'customer-1',
+      agentId: null,
       billerCode: 'ElectroCo',
       billerReference: 'meter-1',
       amount: '350.00',
       fee: '2.50',
+      commission: '0.00',
       total: '352.50',
       state: PaymentState.Completed,
     });
@@ -549,7 +570,7 @@ describe('settle outcomes', () => {
         commissionMinor: 100n,
       }),
     );
-    fees.quote.mockResolvedValue({ feeMinor: 0n, commissionMinor: 0n });
+    fees.quote.mockResolvedValue({ feeMinor: 0n });
     await service.pay(payCmd({ idempotencyKey: 'key-2', agentId: 'agent-1' }));
     expect(wallet.creditCommission).toHaveBeenCalledOnce();
   });
@@ -885,5 +906,96 @@ describe('HC2 active-bill guard (new key cannot retry an active bill)', () => {
     // the fake wallet cannot un-call, hence no hold-count assertion.)
     expect(store.payments.size).toBe(1);
     expect(gateway.submitPayment).toHaveBeenCalledOnce();
+  });
+});
+
+describe('agent payment and blocked accounts (task #20)', () => {
+  it('agent pay stores customer+agent, debits customer, commission audited', async () => {
+    const { service, payCmd, wallet, audit, store } = setup();
+    const result = await service.pay(payCmd({ agentId: 'agent-1' }));
+    expect(result).toMatchObject({
+      state: PaymentState.Completed,
+      customerId: 'customer-1',
+      agentId: 'agent-1',
+      amount: '350.00',
+      fee: '2.50',
+      commission: '1.00',
+    });
+    expect(wallet.hold).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ customerId: 'customer-1' }),
+    );
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'agent.commission_credited',
+        amountMinor: 100n,
+      }),
+    );
+    expect(store.payments.get(result.reference)).toMatchObject({
+      customerId: 'customer-1',
+      agentId: 'agent-1',
+      commissionMinor: 100n,
+    });
+  });
+
+  it('unknown agent and non-agent account are rejected before pricing', async () => {
+    const { service, payCmd, customers, gateway } = setup();
+    vi.mocked(customers.getCustomer).mockImplementation(async (id: string) =>
+      id === 'ghost'
+        ? null
+        : {
+            customerId: id,
+            verificationLevel: 'Basic' as const,
+            phone: '01000000000',
+            pushTarget: 'push-1',
+            blocked: false,
+            role: id.startsWith('agent')
+              ? ('agent' as const)
+              : ('customer' as const),
+          },
+    );
+    await expect(
+      service.pay(payCmd({ agentId: 'ghost' })),
+    ).rejects.toMatchObject({ statusCode: 404, code: 'AGENT_NOT_FOUND' });
+    await expect(
+      service.pay(payCmd({ idempotencyKey: 'key-2', agentId: 'customer-2' })),
+    ).rejects.toMatchObject({ statusCode: 422, code: 'NOT_AN_AGENT' });
+    expect(gateway.submitPayment).not.toHaveBeenCalled();
+  });
+
+  it('blocked customer: persisted Rejected, no hold or biller call', async () => {
+    const { service, payCmd, wallet, gateway, blockedAccounts } = setup();
+    blockedAccounts.add('customer-1');
+    const result = await service.pay(payCmd());
+    expect(result).toMatchObject({
+      state: PaymentState.Rejected,
+      reason: 'account blocked',
+    });
+    expect(wallet.hold).not.toHaveBeenCalled();
+    expect(gateway.submitPayment).not.toHaveBeenCalled();
+  });
+
+  it('blocked agent: persisted Rejected, no hold, no commission', async () => {
+    const { service, payCmd, wallet, gateway, blockedAccounts } = setup();
+    blockedAccounts.add('agent-1');
+    const result = await service.pay(payCmd({ agentId: 'agent-1' }));
+    expect(result).toMatchObject({
+      state: PaymentState.Rejected,
+      reason: 'agent account blocked',
+    });
+    expect(wallet.hold).not.toHaveBeenCalled();
+    expect(wallet.creditCommission).not.toHaveBeenCalled();
+    expect(gateway.submitPayment).not.toHaveBeenCalled();
+  });
+
+  it('unblocked again: payments allowed (US-28 AC2)', async () => {
+    const { service, payCmd, blockedAccounts } = setup();
+    blockedAccounts.add('customer-1');
+    const rejected = await service.pay(payCmd());
+    expect(rejected.state).toBe(PaymentState.Rejected);
+    blockedAccounts.delete('customer-1');
+    const allowed = await service.pay(payCmd({ idempotencyKey: 'key-2' }));
+    expect(allowed.state).toBe(PaymentState.Completed);
   });
 });
