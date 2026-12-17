@@ -140,19 +140,11 @@ curl http://localhost:3000/health
 
 This example uses the default `PORT=3000`; adjust it if overridden. The endpoint performs a database query with a two-second health-check timeout. It returns HTTP `200` on success and `503` when database access fails. It is a readiness check, not a process-only liveness check. If PostgreSQL is unavailable during initial startup, the application retries the connection a bounded number of times and exits unsuccessfully. Shutdown hooks close the database pool when Docker stops the API.
 
-> **Implementation status:** Database connectivity and health checks are implemented. Business entities, payment flows, and business-table migrations remain future work. Keep `.env`, real credentials and real personal data out of Git.
+> **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
 
 ### Database migrations
 
-Schema synchronization and automatic startup migrations are disabled. No business-table migrations exist yet; add them after the ER design is approved.
-
-Create a migration locally after installing development dependencies:
-
-```bash
-npm run migration:create -- src/database/migrations/InitialSchema
-```
-
-Implement the generated migration, rebuild the API image, and run it explicitly:
+Schema synchronization and automatic startup migrations are disabled. Run the notification migration before publishing events. Add further business tables after ER approval.
 
 ```bash
 docker compose up --build -d
@@ -160,6 +152,20 @@ docker compose exec api npm run migration:run
 ```
 
 `docker compose exec api npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run migration:run` with the appropriate database environment. Both the application and CLI share the connection options; migration commands load compiled files from `dist/database/`.
+
+### Payment notifications
+
+After committing a completed or failed payment, inject `PaymentEvents` and call `publishAfterCommit(outcome)` with a [PaymentOutcome](src/modules/payment-processing/payment-events.ts). Supply synthetic recipients, exact EGP minor units for completion and a customer-facing reason for failure. The in-process subscriber queues SMS, push and, when an address exists, email. The simulated provider emits each message to its local `messages` observable.
+
+PostgreSQL stores pending work and each attempt. SMS and email get three retries after failure. Set `NOTIFICATION_RETRY_INTERVAL_MS` to a positive integer to change the default 60,000 ms delay. Push gets one attempt. The worker resumes pending deliveries on startup. An outage before the subscriber saves an event requires replay from Payment Processing. The payment reference can gain its foreign key when the payments table exists.
+
+Support operators with local database access can check delivery status and attempt counts by reference. Replace `PAY-1` with the payment reference.
+
+```bash
+docker compose exec api npm run notifications:status -- PAY-1
+```
+
+The support module can call `Notifications.statusForPayment(reference)` after checking permissions. It returns only channel, status and attempt count.
 
 ## Repository guide
 
@@ -229,6 +235,12 @@ The GitHub Actions workflow runs dependency installation, `npm run lint:check`, 
 
 Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
 
+
+## Pattern-to-folder table
+
+| Pattern | Problem solved | Implementation folders |
+|---|---|---|
+| [Observer](docs/design/observer.md) | Deliver committed payment outcomes to Notifications while keeping provider retries outside the payment transaction. | Publisher [`src/modules/payment-processing/`](src/modules/payment-processing/) · Subscriber [`src/modules/notifications/adapters/`](src/modules/notifications/adapters/) |
 
 ## Project documents
 
