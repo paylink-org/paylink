@@ -72,7 +72,12 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
     // One atomic UPDATE decides the winner: the record must be expired
     // (any status/payload — including a crashed in_progress attempt) or
     // failed with the same payload (a fresh retry of the same request).
-    const rows = await this.db.query<{ customer_id: string }[]>(
+    // TypeORM returns [rows, affectedCount] for UPDATE ... RETURNING
+    // (unlike INSERT ... RETURNING, which returns rows only), so the
+    // affected count — not the tuple length — says whether we won.
+    const [, affected] = await this.db.query<
+      [{ customer_id: string }[], number]
+    >(
       `
     UPDATE idempotency_records
     SET payload_hash = $3,
@@ -95,7 +100,7 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
         claim.expiresAt,
       ],
     );
-    return rows.length === 1;
+    return affected === 1;
   }
 
   async complete(
