@@ -12,11 +12,28 @@ it('uses defaults and converts configured ports to numbers', () => {
     PORT: 3000,
     DB_PORT: 5432,
     NODE_ENV: 'development',
+    NOTIFICATION_RETRY_INTERVAL_MS: 60000,
   });
   expect(
     validateEnvironment({ ...valid, PORT: '4000', DB_PORT: '15432' }),
   ).toMatchObject({ PORT: 4000, DB_PORT: 15432 });
 });
+
+it('parses the notification retry interval in milliseconds', () => {
+  expect(
+    validateEnvironment({ ...valid, NOTIFICATION_RETRY_INTERVAL_MS: '125' })
+      .NOTIFICATION_RETRY_INTERVAL_MS,
+  ).toBe(125);
+});
+
+it.each(['', 'bad', '1.5', '0', '-1', '2147483648'])(
+  'rejects invalid notification interval %s',
+  (value) => {
+    expect(() =>
+      validateEnvironment({ ...valid, NOTIFICATION_RETRY_INTERVAL_MS: value }),
+    ).toThrow('NOTIFICATION_RETRY_INTERVAL_MS');
+  },
+);
 
 it.each(['', 'abc', '3.5', '0', '-1', '65536'])(
   'rejects invalid port %s',

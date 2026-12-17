@@ -3,6 +3,7 @@ services:
     build: .
     environment:
       PORT: ${PORT:-3000}
+      NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-paylink}
