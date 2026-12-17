@@ -1,12 +1,7 @@
-import { randomUUID } from 'node:crypto';
-import { Test, type TestingModule } from '@nestjs/testing';
-import { DataSource } from 'typeorm';
-import { SettlementReports1797408100000 } from '../src/database/migrations/1797408100000-SettlementReports.js';
+import type { DataSource } from 'typeorm';
+import { startPaymentTestApp } from './payment-test-app.js';
 import { Reconciliation } from '../src/modules/reconciliation/application/reconciliation.js';
-import { AppModule } from '../src/app.module.js';
 
-const schema = 'reconciliation_' + randomUUID().replaceAll('-', '');
-const migration = new SettlementReports1797408100000();
 const scope = { billerCode: 'AquaCo', businessDate: '2026-12-15' };
 const file = (refs: string[]) =>
   JSON.stringify({
@@ -18,43 +13,14 @@ const file = (refs: string[]) =>
       amount: '25.00',
     })),
   });
-let app: TestingModule;
 let db: DataSource;
 let service: Reconciliation;
 
 beforeAll(async () => {
-  vi.stubEnv('PGOPTIONS', '-c search_path=' + schema);
-  app = await Test.createTestingModule({ imports: [AppModule] }).compile();
-  db = app.get(DataSource);
-  await db.query('CREATE SCHEMA ' + schema);
-  expect(await db.query('SELECT current_schema()')).toEqual([
-    { current_schema: schema },
-  ]);
-  const runner = db.createQueryRunner();
-  try {
-    await migration.up(runner);
-  } finally {
-    await runner.release();
-  }
-  service = app.get(Reconciliation);
-  await app.init();
-});
-
-afterAll(async () => {
-  try {
-    if (service) {
-      const runner = db.createQueryRunner();
-      try {
-        await migration.down(runner);
-      } finally {
-        await runner.release();
-      }
-      await db.query('DROP SCHEMA ' + schema);
-    }
-  } finally {
-    await app?.close();
-    vi.unstubAllEnvs();
-  }
+  const fixture = await startPaymentTestApp();
+  db = fixture.db;
+  service = fixture.app.get(Reconciliation);
+  return fixture.close;
 });
 
 beforeEach(async () => {
