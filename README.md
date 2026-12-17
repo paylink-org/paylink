@@ -147,6 +147,14 @@ This example uses the default `PORT=3000`; adjust it if overridden. The endpoint
 ### Database migrations
 
 Schema synchronization and application-process migrations are disabled. The Compose `migrate` service automatically applies versioned migrations and configures the dedicated application role before the API starts. To run database setup again:
+Schema synchronization and automatic startup migrations are disabled. Apply both migrations before publishing events or importing settlements. Add further business tables after ER approval.
+
+Create a migration locally after installing development dependencies:
+> **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
+
+### Database migrations
+
+Schema synchronization and automatic startup migrations are disabled. Run the notification migration before publishing events. Add further business tables after ER approval.
 
 ```bash
 docker compose up --build -d

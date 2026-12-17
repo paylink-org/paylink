@@ -9,6 +9,9 @@ services:
       DB_NAME: ${DB_NAME:-paylink}
       DB_USER: ${DB_APP_USER:-paylink_app}
       DB_PASSWORD: ${DB_APP_PASSWORD:-change-me-app-local-only}
+      DB_USER: ${DB_USER:-paylink}
+      # Local development default; optional .env values override it.
+      DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
       ELECTROCO_URL: http://mock-billers:${ELECTROCO_PORT:-4101}
       ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
