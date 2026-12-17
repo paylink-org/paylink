@@ -14,6 +14,7 @@ it('uses defaults and converts configured ports to numbers', () => {
     NODE_ENV: 'development',
     NOTIFICATION_RETRY_INTERVAL_MS: 60000,
     IDEMPOTENCY_TTL_MS: 86_400_000,
+    UNKNOWN_REQUERY_POLL_MS: 30_000,
   });
   expect(
     validateEnvironment({ ...valid, PORT: '4000', DB_PORT: '15432' }),
