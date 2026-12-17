@@ -1,0 +1,83 @@
+import {
+  BASIS_POINTS_PER_UNIT,
+  type FeeConfigurationReader,
+  type PromotionConfiguration,
+} from './fee-configuration.js';
+import {
+  feeStrategyFor,
+  percentageOf,
+  PromotionFee,
+  requireNonNegative,
+} from './fee-strategy.js';
+
+export interface FeeRequest {
+  amountMinor: bigint;
+  ruleKey: string;
+  billerCode: string;
+  pricedAt?: Date;
+}
+
+export interface FeeQuote {
+  readonly amountMinor: bigint;
+  readonly feeMinor: bigint;
+  readonly totalMinor: bigint;
+}
+
+const cairoDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function promotionApplies(
+  promotion: PromotionConfiguration | null,
+  billerCode: string,
+  pricedAt: Date,
+): boolean {
+  if (!promotion || promotion.billerCode !== billerCode) return false;
+  const parts = Object.fromEntries(
+    cairoDateFormatter
+      .formatToParts(pricedAt)
+      .map((part) => [part.type, part.value]),
+  );
+  const date = `${parts.year}-${parts.month}-${parts.day}`;
+  return date >= promotion.startsOn && date <= promotion.endsOn;
+}
+
+export class FeeCalculator {
+  constructor(private readonly configuration: FeeConfigurationReader) {}
+
+  async calculateFee(request: FeeRequest): Promise<FeeQuote> {
+    requireNonNegative(request.amountMinor, 'Bill amount');
+    const pricedAt = request.pricedAt ?? new Date();
+    const config = await this.configuration.read();
+    if (!Object.hasOwn(config.rules, request.ruleKey)) {
+      throw new Error(`Unknown fee rule: ${request.ruleKey}`);
+    }
+    const normalStrategy = feeStrategyFor(config.rules[request.ruleKey]);
+    const strategy = promotionApplies(
+      config.promotion,
+      request.billerCode,
+      pricedAt,
+    )
+      ? new PromotionFee()
+      : normalStrategy;
+    const feeMinor = strategy.feeFor(request.amountMinor);
+    return {
+      amountMinor: request.amountMinor,
+      feeMinor,
+      totalMinor: request.amountMinor + feeMinor,
+    };
+  }
+
+  /** The payment flow calls this only for a confirmed agent payment. */
+  async calculateCommission(quotedFeeMinor: bigint): Promise<bigint> {
+    requireNonNegative(quotedFeeMinor, 'Quoted fee');
+    const config = await this.configuration.read();
+    if (config.commissionRateBasisPoints > BASIS_POINTS_PER_UNIT) {
+      throw new Error('Commission rate must not exceed 100%');
+    }
+    return percentageOf(quotedFeeMinor, config.commissionRateBasisPoints);
+  }
+}
