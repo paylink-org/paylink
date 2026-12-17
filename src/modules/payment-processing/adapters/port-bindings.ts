@@ -5,6 +5,8 @@ import {
   CUSTOMER_DIRECTORY_PORT,
   FEE_QUOTE_PORT,
   FRAUD_CHECK_PORT,
+  LEDGER_QUERY_PORT,
+  NOTIFICATION_STATUS_PORT,
   PortNotConfiguredError,
   WALLET_PORT,
   type AuditPort,
@@ -12,6 +14,8 @@ import {
   type CustomerDirectoryPort,
   type FeeQuotePort,
   type FraudCheckPort,
+  type LedgerQueryPort,
+  type NotificationStatusPort,
   type WalletPort,
 } from '../application/payment-ports.js';
 
@@ -53,7 +57,7 @@ export class NotConfiguredFraudCheck implements FraudCheckPort {
 }
 
 export class NotConfiguredFeeQuote implements FeeQuotePort {
-  async quote(): Promise<{ feeMinor: bigint; commissionMinor: bigint }> {
+  async quote(): Promise<{ feeMinor: bigint }> {
     return notConfigured('FeeQuotePort');
   }
 }
@@ -67,6 +71,21 @@ export class NotConfiguredBillerCatalog implements BillerCatalogPort {
 export class NotConfiguredCustomerDirectory implements CustomerDirectoryPort {
   async getCustomer(): Promise<null> {
     return notConfigured('CustomerDirectoryPort');
+  }
+  async setBlocked(): Promise<null> {
+    return notConfigured('CustomerDirectoryPort');
+  }
+}
+
+export class NotConfiguredLedgerQuery implements LedgerQueryPort {
+  async entriesForPayment(): Promise<never> {
+    return notConfigured('LedgerQueryPort');
+  }
+}
+
+export class NotConfiguredNotificationStatus implements NotificationStatusPort {
+  async deliveriesForPayment(): Promise<never> {
+    return notConfigured('NotificationStatusPort');
   }
 }
 
@@ -86,4 +105,9 @@ export const portBindingProviders: Provider[] = [
     useClass: NotConfiguredCustomerDirectory,
   },
   { provide: AUDIT_PORT, useClass: NotConfiguredAudit },
+  { provide: LEDGER_QUERY_PORT, useClass: NotConfiguredLedgerQuery },
+  {
+    provide: NOTIFICATION_STATUS_PORT,
+    useClass: NotConfiguredNotificationStatus,
+  },
 ];
