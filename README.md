@@ -140,6 +140,13 @@ curl http://localhost:3000/health
 
 This example uses the default `PORT=3000`; adjust it if overridden. The endpoint performs a database query with a two-second health-check timeout. It returns HTTP `200` on success and `503` when database access fails. It is a readiness check, not a process-only liveness check. If PostgreSQL is unavailable during initial startup, the application retries the connection a bounded number of times and exits unsuccessfully. Shutdown hooks close the database pool when Docker stops the API.
 
+> **Implementation status:** Database connectivity, health checks and daily settlement reports are implemented. Reconciliation uses simulated local payments until Payment Processing and wallet operations are available. Keep `.env`, real credentials and real personal data out of Git.
+
+### Database migrations
+
+Schema synchronization and automatic startup migrations are disabled. Apply the settlement migration before importing files. Add further business tables after ER approval.
+
+Create a migration locally after installing development dependencies:
 > **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
 
 ### Database migrations
@@ -166,6 +173,34 @@ docker compose exec api npm run notifications:status -- PAY-1
 ```
 
 The support module can call `Notifications.statusForPayment(reference)` after checking permissions. It returns only channel, status and attempt count.
+
+### Daily reconciliation (US-34)
+
+The nightly job accepts one complete UTF-8 JSON file per biller and Cairo business date. The file must list only payments the biller received. Use unique provider references and exact EGP amounts with two decimal places, excluding the service fee. The count must equal the number of rows. Save this example as `settlement.json`.
+
+```json
+{
+  "billerCode": "AquaCo",
+  "businessDate": "2026-12-15",
+  "complete": true,
+  "count": 1,
+  "payments": [{"providerReference": "AQ-1", "amount": "25.00"}]
+}
+```
+
+Run the import once the final file arrives. A scheduler can invoke the same command nightly. Support can retrieve the saved report independently with database access.
+
+```bash
+docker compose cp settlement.json api:/tmp/settlement.json
+docker compose exec api npm run reconcile -- import /tmp/settlement.json
+docker compose exec api npm run reconcile -- report AquaCo 2026-12-15
+```
+
+The report lists matches with their original state, differences for review and evidence sent to Payment Processing. Replaying a file returns the saved report. A conflicting replacement or invalid file exits with an error and leaves the database unchanged.
+
+**Only import a final file after the local records are ready.** An empty complete file is definitive negative evidence. An Unknown payment with a unique provider reference and matching amount becomes Completed. An absent reference leads to Failed then Refunded. Missing local identifiers, ambiguous references and amount discrepancies require review. Failed payments listed by a biller stay Failed.
+
+The Payment Processing simulator reads `simulated_settlement_payments` and records state transitions in the same transaction as the report. An empty simulator reports each settlement row as `NoLocalPayment`. The [PostgreSQL integration test](test/reconciliation.e2e-spec.ts) includes sample local rows. Replace the simulator with the payment use case for actual hold, ledger and audit operations.
 
 ## Repository guide
 

@@ -183,6 +183,7 @@ The build passed, although npm warned that some existing development dependencie
 
 **Review status:** Generated for the requested design task; no subsequent team sign-off is claimed.
 
+### S-02 · Daily settlement reconciliation
 ## Phase 2 · Sharaf
 
 ### S-01 · Payment notifications
@@ -193,6 +194,11 @@ The build passed, although npm warned that some existing development dependencie
 
 **Prompt**
 
+> Implement reconciliation from the handoff using clean architecture and cover the settlement scenarios with tests.
+
+**Answer summary** · Validate complete settlement files, compare exact amounts and provider references, and persist the daily report. Pass definitive evidence to Payment Processing. Cover contradictory, missing, malformed and replayed settlements.
+
+**Verdict** · Moved resolution decisions out of the PostgreSQL adapter so the application controls the workflow. PostgreSQL tests verified rollback and concurrent replay. Payment transitions use a simulator until wallet and ledger operations are available.
 > Read the Sharaf handoff and implement the first task. Follow the repository instructions, use clean architecture and cover the scenarios with tests.
 
 **Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
