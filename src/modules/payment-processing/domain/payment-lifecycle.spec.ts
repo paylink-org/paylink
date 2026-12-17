@@ -300,6 +300,35 @@ describe('PaymentLifecycle', () => {
     });
   });
 
+  it('flags a conflicting failure after Completed for support (HC6/US-23 AC5)', () => {
+    const lifecycle = new PaymentLifecycle();
+    lifecycle.transition(PaymentState.FundsHeld, 'funds held');
+    lifecycle.transition(PaymentState.SentToBiller, 'submitted');
+    lifecycle.transition(PaymentState.Completed, 'biller callback');
+
+    const attemptedAt = new Date('2026-12-15T12:00:00.000Z');
+    const result = lifecycle.transition(
+      PaymentState.Failed,
+      'biller callback',
+      attemptedAt,
+    );
+
+    expect(result.accepted).toBe(false);
+    if (!result.accepted) {
+      expect(result.supportFlag).toEqual({
+        type: 'conflicting_outcome_after_completion',
+        from: PaymentState.Completed,
+        requestedState: PaymentState.Failed,
+        cause: 'biller callback',
+        attemptedAt,
+      });
+    }
+    expect(lifecycle.state).toBe(PaymentState.Completed);
+    // The flag survives a snapshot/restore round-trip (persistence).
+    const restored = PaymentLifecycle.restore(lifecycle.snapshot());
+    expect(restored.supportFlags).toEqual(lifecycle.supportFlags);
+  });
+
   describe('restore', () => {
     function lifecycleAtUnknown(): PaymentLifecycle {
       const lifecycle = new PaymentLifecycle();
