@@ -268,13 +268,19 @@ With `DB_*` pointing to a PostgreSQL test database where the test user can creat
 
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
 
-The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, `npm run test:ci`, `npm run database:setup`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database whose fixture owner can create schemas and roles.
+The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, the unit suite with domain coverage, `npm run database:setup`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database whose fixture owner can create schemas and roles.
+
+### Domain coverage
+
+Run `npm run test:cov` to run the unit suite and check domain line coverage. The minimum is **70%** across the configured files. The report includes every module's `domain/` files, the framework-independent fraud handlers, and the shared exact-money and Cairo-calendar helpers. The explicit scope includes files that no unit test loads. Tests, HTTP and database adapters, and application wiring are excluded.
+
+The terminal shows the coverage breakdown. Open `coverage/index.html` for the HTML report or read `coverage/coverage-summary.json` for exact counts. The **domain-coverage** artifact on the Actions run contains both reports and the command log, including on test or threshold failure when the job reaches the coverage step.
 
 - **Runtime and tooling:** use Node.js **24.11.0**, install dependencies with **npm**, and commit `package-lock.json` for reproducible installs.
 - **Database schema:** use **TypeORM migrations**, checked into Git; do not rely on automatic schema synchronization.
 - **Testing framework:** Vitest. NestJS often scaffolds Jest by default, so the project should explicitly configure Vitest rather than assuming the generated test setup already uses it.
 - **Phase 1 target:** GitHub Actions builds, lints, and runs at least one test **on every push**.
-- **Later:** extend CI with coverage reporting, image builds, and the required local deployment checks.
+- **Later:** extend CI with image builds and the required local deployment checks.
 - **Phase 2 quality goals:** at least **70% domain-logic line coverage**, and automated tests for all **eight hard cases** in the brief.
 - **Release tags:** `phase-1` and `final`. The lecturer grades the repository content **at the relevant tag**, not commits added afterward.
 

@@ -38,6 +38,18 @@ jobs:
       - run: npm ci
       - run: npm run lint:check
       - run: npm run build
-      - run: npm run test:ci
+      - name: Run unit tests with domain coverage
+        id: domain-coverage
+        shell: bash
+        run: npm run test:cov 2>&1 | tee domain-coverage.log
+      - name: Upload domain coverage report
+        if: ${{ !cancelled() && steps.domain-coverage.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: domain-coverage
+          path: |
+            coverage/
+            domain-coverage.log
+          if-no-files-found: error
       - run: npm run database:setup
       - run: npm run test:e2e
