@@ -5,12 +5,7 @@ import {
   UnknownRequeryScheduler,
 } from './domain/payment-lifecycle.js';
 
-@Module({
-  providers: [
-    IdempotencyRegistry,
-    PaymentLifecycle,
-    UnknownRequeryScheduler,
-  ],
-  exports: [IdempotencyRegistry, PaymentLifecycle, UnknownRequeryScheduler],
-})
+import { PaymentEvents } from './payment-events.js';
+
+@Module({ providers: [PaymentEvents], exports: [PaymentEvents] })
 export class PaymentProcessingModule {}

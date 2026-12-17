@@ -12,11 +12,28 @@ it('uses defaults and converts configured ports to numbers', () => {
     PORT: 3000,
     DB_PORT: 5432,
     NODE_ENV: 'development',
+    NOTIFICATION_RETRY_INTERVAL_MS: 60000,
   });
   expect(
     validateEnvironment({ ...valid, PORT: '4000', DB_PORT: '15432' }),
   ).toMatchObject({ PORT: 4000, DB_PORT: 15432 });
 });
+
+it('parses the notification retry interval in milliseconds', () => {
+  expect(
+    validateEnvironment({ ...valid, NOTIFICATION_RETRY_INTERVAL_MS: '125' })
+      .NOTIFICATION_RETRY_INTERVAL_MS,
+  ).toBe(125);
+});
+
+it.each(['', 'bad', '1.5', '0', '-1', '2147483648'])(
+  'rejects invalid notification interval %s',
+  (value) => {
+    expect(() =>
+      validateEnvironment({ ...valid, NOTIFICATION_RETRY_INTERVAL_MS: value }),
+    ).toThrow('NOTIFICATION_RETRY_INTERVAL_MS');
+  },
+);
 
 it.each(['', 'abc', '3.5', '0', '-1', '65536'])(
   'rejects invalid port %s',
@@ -38,6 +55,28 @@ it.each(['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'])(
     );
   },
 );
+
+it('defaults the biller settings to the local mocks', () => {
+  expect(validateEnvironment(valid)).toMatchObject({
+    BILLER_TIMEOUT_MS: 10000,
+    ELECTROCO_URL: 'http://localhost:4101',
+    ELECTROCO_API_VERSION: 'v1',
+    AQUACO_URL: 'http://localhost:4102',
+    TOPUPNET_URL: 'http://localhost:4103',
+  });
+});
+
+it('rejects invalid biller settings', () => {
+  expect(() =>
+    validateEnvironment({ ...valid, ELECTROCO_API_VERSION: 'v3' }),
+  ).toThrow('ELECTROCO_API_VERSION must be');
+  expect(() =>
+    validateEnvironment({ ...valid, AQUACO_URL: 'not-a-url' }),
+  ).toThrow('AQUACO_URL must be');
+  expect(() =>
+    validateEnvironment({ ...valid, BILLER_TIMEOUT_MS: '0' }),
+  ).toThrow('BILLER_TIMEOUT_MS must be');
+});
 
 it('rejects an unknown environment', () => {
   expect(() => validateEnvironment({ ...valid, NODE_ENV: 'invalid' })).toThrow(
