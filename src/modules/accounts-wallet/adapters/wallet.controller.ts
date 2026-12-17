@@ -1,0 +1,128 @@
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
+import { egpToMinor, minorToEgp } from '../../../common/money.js';
+import { AccountsService } from '../application/accounts.service.js';
+import { WalletService } from '../application/wallet.service.js';
+import type { TopUpRequest, WalletBalance } from '../domain/wallet.js';
+import { type ActorRequest, WalletActorGuard } from './wallet-actor.guard.js';
+
+function actorId(request: ActorRequest): string {
+  if (!request.walletActor) throw new UnauthorizedException();
+  return request.walletActor.id;
+}
+
+function balanceView(balance: WalletBalance) {
+  return {
+    currency: 'EGP',
+    available: minorToEgp(balance.availableMinor),
+    held: minorToEgp(balance.heldMinor),
+  };
+}
+
+function topUpDetails(
+  body: unknown,
+  walletId: string,
+  actor: string,
+): TopUpRequest {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new BadRequestException('A top-up request body is required');
+  }
+  const input = body as Record<string, unknown>;
+  if (typeof input.amount !== 'string') {
+    throw new BadRequestException('Amount must be an exact EGP decimal string');
+  }
+  let amountMinor: bigint;
+  try {
+    amountMinor = egpToMinor(input.amount);
+  } catch {
+    throw new BadRequestException('Amount must be an exact EGP decimal string');
+  }
+  const reference = input.reference ?? randomUUID();
+  if (typeof reference !== 'string')
+    throw new BadRequestException('Reference must be a string');
+  const base = { walletId, actorId: actor, amountMinor, reference };
+
+  if (input.method === 'card') {
+    const cardOutcome = input.cardOutcome ?? 'accepted';
+    if (cardOutcome !== 'accepted' && cardOutcome !== 'declined') {
+      throw new BadRequestException(
+        'Card outcome must be accepted or declined',
+      );
+    }
+    return { ...base, method: 'card', cardOutcome };
+  }
+  if (input.method === 'cash' && input.cardOutcome === undefined) {
+    return { ...base, method: 'cash' };
+  }
+  throw new BadRequestException('Method must be card or cash');
+}
+
+@Controller('customers')
+export class AccountsController {
+  constructor(private readonly accounts: AccountsService) {}
+
+  @Post()
+  async register(@Body() input: unknown) {
+    const registration = await this.accounts.registerCustomer(input);
+    return {
+      ...registration,
+      wallet: {
+        id: registration.account.walletId,
+        ...balanceView({ availableMinor: 0n, heldMinor: 0n }),
+      },
+    };
+  }
+}
+
+@Controller('wallets')
+@UseGuards(WalletActorGuard)
+export class WalletController {
+  constructor(private readonly wallets: WalletService) {}
+
+  @Get(':id/balance')
+  async balance(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: ActorRequest,
+  ) {
+    return balanceView(await this.wallets.getBalance(id, actorId(request)));
+  }
+
+  @Get(':id/ledger')
+  async history(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: ActorRequest,
+  ) {
+    const entries = await this.wallets.getHistory(id, actorId(request));
+    return entries.map(({ amountMinor, ...entry }) => ({
+      ...entry,
+      amount: minorToEgp(amountMinor),
+      currency: 'EGP',
+    }));
+  }
+
+  @Post(':id/top-ups')
+  @HttpCode(HttpStatus.OK)
+  async topUp(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: ActorRequest,
+    @Body() body: unknown,
+  ) {
+    const result = await this.wallets.topUp(
+      topUpDetails(body, id, actorId(request)),
+    );
+    return { ...result, balance: balanceView(result.balance) };
+  }
+}

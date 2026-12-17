@@ -1,0 +1,121 @@
+import type { FeeQuote } from '../../fees-commissions/domain/fee-calculator.js';
+
+export interface WalletRecord {
+  id: string;
+  accountId: string;
+  ledgerAccountId: string;
+  role: string;
+}
+
+export interface WalletBalance {
+  availableMinor: bigint;
+  heldMinor: bigint;
+}
+
+export type LedgerBucket = 'Available' | 'Held';
+export type LedgerDirection = 'Debit' | 'Credit';
+export type LedgerKind =
+  | 'CardTopUp'
+  | 'CashTopUp'
+  | 'Credit'
+  | 'Hold'
+  | 'Release'
+  | 'BillCharge'
+  | 'ServiceFee'
+  | 'AgentCommission'
+  | 'Compensation';
+
+export interface LedgerPosting {
+  ledgerAccountId: string;
+  bucket: LedgerBucket;
+  amountMinor: bigint;
+  direction: LedgerDirection;
+  kind: LedgerKind;
+  compensatesEntryId?: string;
+}
+
+export interface LedgerEntry {
+  id: string;
+  ledgerAccountId: string;
+  auditRecordId: string;
+  bucket: LedgerBucket;
+  amountMinor: bigint;
+  direction: LedgerDirection;
+  kind: string;
+  reference: string;
+  postedAt: Date;
+  compensatesEntryId: string | null;
+  actorId: string | null;
+}
+
+export type HoldStatus = 'Active' | 'Captured' | 'Released';
+
+export interface HoldRecord extends FeeQuote {
+  id: string;
+  walletId: string;
+  customerId: string;
+  agentId: string | null;
+  paymentReference: string;
+  status: HoldStatus;
+}
+
+export interface HoldRequest {
+  customerId: string;
+  agentId?: string;
+  actorId: string;
+  paymentReference: string;
+  quote: FeeQuote;
+}
+
+export type HoldResult =
+  | { outcome: 'reserved' | 'existing'; hold: HoldRecord }
+  | { outcome: 'insufficient_funds'; availableMinor: bigint };
+
+interface Resolution {
+  paymentReference: string;
+  actorId: string | null;
+  reason: string;
+}
+
+export interface ReleaseRequest extends Resolution {
+  evidence: 'confirmed_failure';
+}
+
+export interface FinalizeRequest extends Resolution {
+  evidence: 'confirmed_success';
+}
+
+export interface ResolutionResult {
+  hold: HoldRecord;
+  replayed: boolean;
+}
+
+export interface CreditRequest {
+  walletId: string;
+  actorId: string | null;
+  amountMinor: bigint;
+  reference: string;
+  reason: string;
+}
+
+export type TopUpRequest = Omit<CreditRequest, 'reason' | 'actorId'> & {
+  actorId: string;
+} & (
+    | { method: 'card'; cardOutcome: 'accepted' | 'declined' }
+    | { method: 'cash' }
+  );
+
+export interface CreditResult {
+  outcome: 'credited' | 'existing';
+  reference: string;
+  balance: WalletBalance;
+}
+
+export type TopUpResult =
+  | CreditResult
+  | {
+      outcome: 'declined';
+      reference: string;
+      reason: string;
+      balance: WalletBalance;
+    };
