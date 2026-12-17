@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { NotificationDeliveries1797408000000 } from '../src/database/migrations/1797408000000-NotificationDeliveries.js';
 import { SettlementReports1797408100000 } from '../src/database/migrations/1797408100000-SettlementReports.js';
+import { IdempotencyRecords1797408200000 } from '../src/database/migrations/1797408200000-IdempotencyRecords.js';
 
 export async function startPaymentTestApp() {
   const schema = 'payments_' + randomUUID().replaceAll('-', '');
@@ -14,6 +15,7 @@ export async function startPaymentTestApp() {
   const db = app.get(DataSource);
   const notifications = new NotificationDeliveries1797408000000();
   const settlements = new SettlementReports1797408100000();
+  const idempotency = new IdempotencyRecords1797408200000();
 
   await db.query('CREATE SCHEMA ' + schema);
   expect(await db.query('SELECT current_schema()')).toEqual([
@@ -23,6 +25,7 @@ export async function startPaymentTestApp() {
   try {
     await notifications.up(runner);
     await settlements.up(runner);
+    await idempotency.up(runner);
   } finally {
     await runner.release();
   }
@@ -35,6 +38,7 @@ export async function startPaymentTestApp() {
       await db.initialize();
       const runner = db.createQueryRunner();
       try {
+        await idempotency.down(runner);
         await settlements.down(runner);
         await notifications.down(runner);
       } finally {

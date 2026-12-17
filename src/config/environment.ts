@@ -73,6 +73,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
     DB_USER: required('DB_USER'),
     DB_PASSWORD: required('DB_PASSWORD'),
     BILLER_TIMEOUT_MS: positiveInt('BILLER_TIMEOUT_MS', 10000),
+    IDEMPOTENCY_TTL_MS: positiveInt('IDEMPOTENCY_TTL_MS', 86_400_000),
     ELECTROCO_URL: url('ELECTROCO_URL', 'http://localhost:4101'),
     ELECTROCO_API_VERSION: electroCoVersion as 'v1' | 'v2',
     ELECTROCO_SIGNING_SECRET: text(
