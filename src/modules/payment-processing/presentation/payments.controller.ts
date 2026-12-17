@@ -188,7 +188,9 @@ export class PaymentsController {
           : typeof body.reference === 'string'
             ? body.reference
             : '';
-      const status = body.status;
+      // TopUpNet's callback vocabulary is "success"/"failed" (US-23);
+      // "completed" is accepted as an alias for the same outcome.
+      const status = body.status === 'success' ? 'completed' : body.status;
       if (
         !reference ||
         (status !== 'completed' &&
