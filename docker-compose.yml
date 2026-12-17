@@ -27,6 +27,19 @@ services:
       start_period: 10s
       retries: 5
 
+  mock-billers:
+    build: .
+    command: ["node", "dist/mock-billers/main.js"]
+    environment:
+      ELECTROCO_PORT: ${ELECTROCO_PORT:-4101}
+      AQUACO_PORT: ${AQUACO_PORT:-4102}
+      TOPUPNET_PORT: ${TOPUPNET_PORT:-4103}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+    ports:
+      - "127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}"
+      - "127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}"
+      - "127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}"
+
   postgres:
     image: postgres:17-bookworm
     environment:
