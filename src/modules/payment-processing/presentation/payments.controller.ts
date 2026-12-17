@@ -16,6 +16,7 @@ import {
 } from '../../biller-integration/adapters/biller-errors.js';
 import { IdempotencyConflictError } from '../application/idempotency.js';
 import { PayBillService } from '../application/pay-bill.js';
+import { SupportService } from '../application/support.js';
 import {
   PayBillError,
   PortNotConfiguredError,
@@ -31,6 +32,10 @@ import { PaymentState } from '../domain/payment-state.js';
  * the discussion, to be replaced by the accounts/auth module — the service
  * layer already takes customerId explicitly, so only this file changes.
  *
+ * Support identity (FR-20/FR-21, D-22): `x-role: support` plus
+ * `x-actor-id` headers, same placeholder pattern until auth lands.
+ * Non-support roles get 403 on every /support/* endpoint.
+ *
  * Status mapping: Completed 201, Unknown/accepted-pending 202
  * "still confirming", Refunded 200 with state+reason, Rejected 422,
  * idempotency conflict 409, bill not found 404, biller unavailable 502,
@@ -40,6 +45,7 @@ import { PaymentState } from '../domain/payment-state.js';
 export class PaymentsController {
   constructor(
     @Inject(PayBillService) private readonly payBill: PayBillService,
+    @Inject(SupportService) private readonly support: SupportService,
   ) {}
 
   @Post('payments/inquiry')
@@ -100,6 +106,69 @@ export class PaymentsController {
         );
       }
       const result = await this.payBill.getPayment(customerId, reference);
+      res.status(200).json(result);
+    } catch (error) {
+      this.sendError(res, error);
+    }
+  }
+
+  /** Support search by reference with full history (FR-20 / US-27). */
+  @Get('support/payments/:reference')
+  async supportSearchPayment(
+    @Param('reference') reference: string,
+    @Headers('x-role') role: string | undefined,
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    try {
+      requireSupport(role, actorId);
+      const result = await this.support.searchPayment(reference);
+      res.status(200).json(result);
+    } catch (error) {
+      this.sendError(res, error);
+    }
+  }
+
+  /** Support blocks an account with a reason (FR-21 / US-28). */
+  @Post('support/accounts/:accountId/block')
+  async supportBlockAccount(
+    @Param('accountId') accountId: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('x-role') role: string | undefined,
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    try {
+      const actor = requireSupport(role, actorId);
+      const result = await this.support.setAccountBlocked({
+        actorId: actor,
+        accountId,
+        blocked: true,
+        reason: typeof body?.reason === 'string' ? body.reason : undefined,
+      });
+      res.status(200).json(result);
+    } catch (error) {
+      this.sendError(res, error);
+    }
+  }
+
+  /** Support unblocks an account (FR-21 / US-28). */
+  @Post('support/accounts/:accountId/unblock')
+  async supportUnblockAccount(
+    @Param('accountId') accountId: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('x-role') role: string | undefined,
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    try {
+      const actor = requireSupport(role, actorId);
+      const result = await this.support.setAccountBlocked({
+        actorId: actor,
+        accountId,
+        blocked: false,
+        reason: typeof body?.reason === 'string' ? body.reason : undefined,
+      });
       res.status(200).json(result);
     } catch (error) {
       this.sendError(res, error);
@@ -242,4 +311,29 @@ function parseInquiryBody(body: Record<string, unknown>): {
     amount: typeof body.amount === 'string' ? body.amount : undefined,
     customerInput,
   };
+}
+
+/**
+ * Support-only guard (D-22): placeholder header auth until the
+ * accounts/auth module lands. Returns the actor id for audit records.
+ */
+export function requireSupport(
+  role: string | undefined,
+  actorId: string | undefined,
+): string {
+  if (role !== 'support') {
+    throw new PayBillError(
+      'Support role required',
+      403,
+      'SUPPORT_ROLE_REQUIRED',
+    );
+  }
+  if (!actorId?.trim()) {
+    throw new PayBillError(
+      'An x-actor-id header is required',
+      400,
+      'ACTOR_REQUIRED',
+    );
+  }
+  return actorId;
 }

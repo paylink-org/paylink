@@ -41,7 +41,18 @@ function setup() {
       conflict: false,
     })),
   };
-  const controller = new PaymentsController(service as never);
+  const support = {
+    searchPayment: vi.fn(async () => ({
+      reference: 'pay-1',
+      state: PaymentState.Completed,
+      history: [],
+    })),
+    setAccountBlocked: vi.fn(async (cmd: { blocked: boolean }) => ({
+      accountId: 'customer-1',
+      blocked: cmd.blocked,
+    })),
+  };
+  const controller = new PaymentsController(service as never, support as never);
   const res = {
     statusCode: 0,
     body: undefined as unknown,
@@ -54,7 +65,7 @@ function setup() {
       return this;
     },
   };
-  return { controller, service, res };
+  return { controller, service, support, res };
 }
 
 const body = { billerCode: 'ElectroCo', billerReference: 'meter-1' };
@@ -141,5 +152,79 @@ describe('PaymentsController status mapping', () => {
 
     await controller.topUpNetCallback({ status: 'completed' }, res as never);
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('PaymentsController support endpoints (task #20)', () => {
+  it('non-support role -> 403 on search and block (D-22)', async () => {
+    const { controller, support, res } = setup();
+    await controller.supportSearchPayment(
+      'pay-1',
+      'customer',
+      'customer-1',
+      res as never,
+    );
+    expect(res.statusCode).toBe(403);
+    await controller.supportBlockAccount(
+      'customer-1',
+      { reason: 'fraud' },
+      undefined,
+      'support-1',
+      res as never,
+    );
+    expect(res.statusCode).toBe(403);
+    expect(support.searchPayment).not.toHaveBeenCalled();
+    expect(support.setAccountBlocked).not.toHaveBeenCalled();
+  });
+
+  it('support role without actor id -> 400', async () => {
+    const { controller, res } = setup();
+    await controller.supportSearchPayment(
+      'pay-1',
+      'support',
+      undefined,
+      res as never,
+    );
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('support search and block/unblock succeed with role + actor', async () => {
+    const { controller, support, res } = setup();
+    await controller.supportSearchPayment(
+      'pay-1',
+      'support',
+      'support-1',
+      res as never,
+    );
+    expect(res.statusCode).toBe(200);
+    expect(support.searchPayment).toHaveBeenCalledWith('pay-1');
+
+    await controller.supportBlockAccount(
+      'customer-1',
+      { reason: 'suspected fraud' },
+      'support',
+      'support-1',
+      res as never,
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ blocked: true });
+    expect(support.setAccountBlocked).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: 'support-1',
+        accountId: 'customer-1',
+        blocked: true,
+        reason: 'suspected fraud',
+      }),
+    );
+
+    await controller.supportUnblockAccount(
+      'customer-1',
+      {},
+      'support',
+      'support-1',
+      res as never,
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ blocked: false });
   });
 });
