@@ -40,6 +40,14 @@ export function validateEnvironment(input: Record<string, unknown>) {
     return Number(value);
   }
 
+  function percent(name: string, fallback: number): number {
+    const value = input[name] ?? fallback;
+    if (!/^\d+$/.test(String(value)) || Number(value) > 100) {
+      throw new Error(`${name} must be an integer between 0 and 100`);
+    }
+    return Number(value);
+  }
+
   const electroCoVersion = text('ELECTROCO_API_VERSION', 'v1');
   if (!['v1', 'v2'].includes(electroCoVersion)) {
     throw new Error('ELECTROCO_API_VERSION must be v1 or v2');
@@ -72,6 +80,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
     BILLER_TIMEOUT_MS: positiveInt('BILLER_TIMEOUT_MS', 10000),
     IDEMPOTENCY_TTL_MS: positiveInt('IDEMPOTENCY_TTL_MS', 86_400_000),
     UNKNOWN_REQUERY_POLL_MS: positiveInt('UNKNOWN_REQUERY_POLL_MS', 30_000),
+    AGENT_COMMISSION_PERCENT: percent('AGENT_COMMISSION_PERCENT', 40),
     ELECTROCO_URL: url('ELECTROCO_URL', 'http://localhost:4101'),
     ELECTROCO_API_VERSION: electroCoVersion as 'v1' | 'v2',
     ELECTROCO_SIGNING_SECRET: text(
