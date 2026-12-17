@@ -138,11 +138,19 @@ describe('AquaCo adapter', () => {
     );
     await expect(
       adapter().submitPayment(request('A-2', '2000001', 99999n)),
-    ).resolves.toEqual({ status: 'failed', reason: 'AQ-204' });
+    ).resolves.toEqual({
+      status: 'failed',
+      reason:
+        'The amount is above the bill amount (AQ-204). Your money has been returned.',
+    });
     aquaCo.applyConfig({ refuse: true });
     await expect(
       adapter().submitPayment(request('A-3', '2000001', 12000n)),
-    ).resolves.toEqual({ status: 'failed', reason: 'AQ-500' });
+    ).resolves.toEqual({
+      status: 'failed',
+      reason:
+        'AquaCo refused the payment (AQ-500). Your money has been returned.',
+    });
   });
 
   it('returns unknown on timeout and for an unseen payment on requery', async () => {
