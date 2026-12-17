@@ -99,7 +99,7 @@ cd <repository-directory>
 docker compose up --build
 ```
 
-Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
+The one-shot `migrate` service applies database migrations and prepares the restricted application login before the API starts. Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
 
 To inspect or stop the stack:
 
@@ -123,12 +123,14 @@ Development environment variables:
 | `DB_HOST` | PostgreSQL hostname inside Compose; fixed by Compose | `postgres` |
 | `DB_PORT` | PostgreSQL port inside Compose; fixed by Compose | `5432` |
 | `DB_NAME` | Application database | `paylink` |
-| `DB_USER` | Database user | `paylink` |
-| `DB_PASSWORD` | Local development database password | `change-me-local-only` |
+| `DB_USER` | Schema owner for the database setup service | `paylink` |
+| `DB_PASSWORD` | Local development schema-owner password | `change-me-local-only` |
+| `DB_APP_USER` | Dedicated application login | `paylink_app` |
+| `DB_APP_PASSWORD` | Separate local development application password | `change-me-app-local-only` |
 
-> Compose supplies the database settings to TypeORM. PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the password in `.env` does not change the existing database user's password.
+> PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the schema-owner password in `.env` does not change that database user's password. The database setup service prepares the application login and refreshes its restricted permissions. Compose supplies only the application login to the API container.
 
-Outside Compose, provide `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` through the environment or an optional `.env`. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535; `NODE_ENV` must be `development`, `test`, or `production`. Docker uses `NODE_ENV=production`. Invalid configuration stops startup.
+Outside Compose, use the schema owner's `DB_USER`, `DB_PASSWORD` and separate `DB_APP_USER`, `DB_APP_PASSWORD` for `npm run database:setup`. For API and worker processes, set `DB_USER` and `DB_PASSWORD` to the restricted application login. Provide `DB_HOST` and `DB_NAME` for both. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535. Docker uses `NODE_ENV=production`. Invalid configuration stops startup.
 
 ### Health check
 
@@ -144,21 +146,16 @@ This example uses the default `PORT=3000`; adjust it if overridden. The endpoint
 
 ### Database migrations
 
-Schema synchronization and automatic startup migrations are disabled. Apply both migrations before publishing events or importing settlements. Add further business tables after ER approval.
-
-Create a migration locally after installing development dependencies:
-> **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
-
-### Database migrations
-
-Schema synchronization and automatic startup migrations are disabled. Run the notification migration before publishing events. Add further business tables after ER approval.
+Schema synchronization and application-process migrations are disabled. The Compose `migrate` service automatically applies versioned migrations and configures the dedicated application role before the API starts. To run database setup again:
 
 ```bash
 docker compose up --build -d
-docker compose exec api npm run migration:run
+docker compose run --rm migrate npm run database:setup
 ```
 
-`docker compose exec api npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run migration:run` with the appropriate database environment. Both the application and CLI share the connection options; migration commands load compiled files from `dist/database/`.
+`docker compose run --rm migrate npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run database:setup` with schema-owner credentials (including permission to create the dedicated application login) and the separate application credentials. The setup command runs migrations and re-applies grants for all current tables. Migration commands load compiled files from `dist/database/`.
+
+The application role has only SELECT and INSERT on `ledger_entries` and `audit_records`; it cannot edit, delete or truncate retained financial history or alter those tables. The owner role performs schema changes. The application role must have no role memberships or ownership of the schema and cannot use the owner's password. A test runs the actual wallet and audit services through a separate PostgreSQL login and checks the forbidden operations.
 
 ### Payment notifications
 
@@ -263,7 +260,7 @@ With `DB_*` pointing to a PostgreSQL test database where the test user can creat
 
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
 
-The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, `npm run test:ci`, `npm run migration:run`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database and check health, connection loss/recovery, and shutdown.
+The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, `npm run test:ci`, `npm run database:setup`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database whose fixture owner can create schemas and roles.
 
 - **Runtime and tooling:** use Node.js **24.11.0**, install dependencies with **npm**, and commit `package-lock.json` for reproducible installs.
 - **Database schema:** use **TypeORM migrations**, checked into Git; do not rely on automatic schema synchronization.

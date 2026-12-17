@@ -10,6 +10,7 @@ import { validateEnvironment } from '../src/config/environment.js';
 import { databaseOptions } from '../src/database/options.js';
 import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/1797548400000-AccountsWalletLedger.js';
 import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
+import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
 import { AccountsWalletModule } from '../src/modules/accounts-wallet/accounts-wallet.module.js';
 import { PostgresAccounts } from '../src/modules/accounts-wallet/adapters/postgres-accounts.js';
 import { PostgresWalletStore } from '../src/modules/accounts-wallet/adapters/postgres-wallet-store.js';
@@ -37,6 +38,7 @@ const schema = 'runtime_' + randomUUID().replaceAll('-', '');
 const migrations = [
   new AccountsWalletLedger1797548400000(),
   new RuntimeRules1797548500000(),
+  new AuditIntegrity1797548600000(),
 ];
 const defaults = loadRuntimeRules({});
 const pricing = {

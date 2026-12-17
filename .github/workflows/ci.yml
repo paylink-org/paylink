@@ -27,6 +27,8 @@ jobs:
       DB_NAME: paylink_test
       DB_USER: paylink
       DB_PASSWORD: test-only
+      DB_APP_USER: paylink_app
+      DB_APP_PASSWORD: test-app-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,5 +39,5 @@ jobs:
       - run: npm run lint:check
       - run: npm run build
       - run: npm run test:ci
-      - run: npm run migration:run
+      - run: npm run database:setup
       - run: npm run test:e2e
