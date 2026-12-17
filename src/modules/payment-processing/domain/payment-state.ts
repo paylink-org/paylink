@@ -3,8 +3,8 @@ export enum PaymentState {
   FundsHeld = 'FundsHeld',
   SentToBiller = 'SentToBiller',
   Completed = 'Completed',
-  Rejected = 'Rejected',
   Failed = 'Failed',
   Unknown = 'Unknown',
+  Rejected = 'Rejected',
   Refunded = 'Refunded',
 }

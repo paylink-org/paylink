@@ -165,10 +165,9 @@ it('delivers a failure once even with concurrent replays and a new event ID', as
     .get(SimulatedProvider)
     .messages.subscribe((message) => received.push(message));
   try {
-    await Promise.all([
-      notifications.onPayment(failure),
-      notifications.onPayment({ ...failure, eventId: randomUUID() }),
-    ]);
+    const events = app.get(PaymentEvents);
+    events.publishAfterCommit(failure);
+    events.publishAfterCommit({ ...failure, eventId: randomUUID() });
     await vi.waitFor(async () => {
       expect(
         await notifications.statusForPayment(failure.paymentReference),

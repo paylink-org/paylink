@@ -147,12 +147,11 @@ This example uses the default `PORT=3000`; adjust it if overridden. The endpoint
 Schema synchronization and automatic startup migrations are disabled. Apply both migrations before publishing events or importing settlements. Add further business tables after ER approval.
 
 Create a migration locally after installing development dependencies:
+> **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
 
-```bash
-npm run migration:create -- src/database/migrations/InitialSchema
-```
+### Database migrations
 
-Implement the generated migration, rebuild the API image, and run it explicitly:
+Schema synchronization and automatic startup migrations are disabled. Run the notification migration before publishing events. Add further business tables after ER approval.
 
 ```bash
 docker compose up --build -d
@@ -276,6 +275,12 @@ The GitHub Actions workflow runs dependency installation, `npm run lint:check`, 
 
 Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
 
+
+## Pattern-to-folder table
+
+| Pattern | Problem solved | Implementation folders |
+|---|---|---|
+| [Observer](docs/design/observer.md) | Deliver committed payment outcomes to Notifications while keeping provider retries outside the payment transaction. | Publisher [`src/modules/payment-processing/`](src/modules/payment-processing/) · Subscriber [`src/modules/notifications/adapters/`](src/modules/notifications/adapters/) |
 
 ## Project documents
 

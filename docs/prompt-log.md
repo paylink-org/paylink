@@ -200,6 +200,9 @@ The build passed, although npm warned that some existing development dependencie
 **Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
 
 ### S-02 · Daily settlement reconciliation
+## Phase 2 · Sharaf
+
+### S-01 · Payment notifications
 
 **Date** 16 December 2026  
 **Author and stage** Codex for Sharaf, Phase 2 implementation  
@@ -217,6 +220,16 @@ The build passed, although npm warned that some existing development dependencie
 
 **Date** 16 December 2026  
 **Author and stage** Codex for Sharaf, Phase 2 integration testing  
+> Read the Sharaf handoff and implement the first task. Follow the repository instructions, use clean architecture and cover the scenarios with tests.
+
+**Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
+
+**Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
+
+### S-03 · Observer for payment notifications
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation and testing  
 **Tool and model** OpenAI Codex, GPT-6
 
 **Prompt**
@@ -228,3 +241,12 @@ The build passed, although npm warned that some existing development dependencie
 **Verdict** · Strengthened HC5 because checking a frozen event alone could miss a database reversal. The test now reads the simulated payment at each SMS attempt and after exhaustion. It supplies the event after commit until Payment Processing publishes it.
 
 **Evidence** · [PostgreSQL hard-case tests](../test/payment-hard-cases.e2e-spec.ts).
+> Read the Sharaf handoff and implement task #38. Follow the repository instructions, apply clean architecture and clean code, and test all scenarios.
+
+**Answer summary** · Moved the existing RxJS subscription into a dedicated NestJS observer, published immutable payment snapshots and added six tests for subscriber independence, error recovery and shutdown.
+
+**Verdict** · Kept the existing publisher and corrected the failed-payment integration test. It previously called the notification service directly, so it could pass with a broken subscription. The revised test publishes the failure and verifies that replay produces only one delivery per channel.
+
+**Verification** · All 31 unit tests and 6 PostgreSQL integration tests passed. The publisher and observer reached 100% line and branch coverage. Payment transaction verification remains pending.
+
+**Evidence** · [Observer design and critique](design/observer.md), [observer tests](../src/modules/notifications/adapters/payment-outcome.observer.spec.ts) and [PostgreSQL integration tests](../test/notifications.e2e-spec.ts).
