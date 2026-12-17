@@ -140,11 +140,11 @@ curl http://localhost:3000/health
 
 This example uses the default `PORT=3000`; adjust it if overridden. The endpoint performs a database query with a two-second health-check timeout. It returns HTTP `200` on success and `503` when database access fails. It is a readiness check, not a process-only liveness check. If PostgreSQL is unavailable during initial startup, the application retries the connection a bounded number of times and exits unsuccessfully. Shutdown hooks close the database pool when Docker stops the API.
 
-> **Implementation status:** Database connectivity, health checks and daily settlement reports are implemented. Reconciliation uses simulated local payments until Payment Processing and wallet operations are available. Keep `.env`, real credentials and real personal data out of Git.
+> **Implementation status:** Database connectivity, health checks, simulated notifications and daily settlement reports are implemented. Payment Processing still needs to publish committed outcomes and replace the settlement simulator with wallet and ledger operations. Keep `.env`, real credentials and real personal data out of Git.
 
 ### Database migrations
 
-Schema synchronization and automatic startup migrations are disabled. Apply the settlement migration before importing files. Add further business tables after ER approval.
+Schema synchronization and automatic startup migrations are disabled. Apply both migrations before publishing events or importing settlements. Add further business tables after ER approval.
 
 Create a migration locally after installing development dependencies:
 > **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
@@ -255,6 +255,11 @@ Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequenc
 The ER design includes a [detailed relational model](docs/design/er-diagram.puml), an [entity relationship overview](docs/design/er-overview.puml), and [mapping and validation notes](docs/design/er-design.md), including discrepancies found in the source documents.
 
 ## CI, tests, and releases
+
+With `DB_*` pointing to a PostgreSQL test database where the test user can create schemas, run the [HC5 and HC7 suite](test/payment-hard-cases.e2e-spec.ts) independently with `npm run test:e2e -- payment-hard-cases`. The full CI suite also discovers these cases.
+
+- **HC5** checks that a simulated payment stays Completed through four failed SMS attempts. The test publishes the outcome after the settlement transaction commits because the payment simulator does not yet publish events itself. Email and push succeed independently.
+- **HC7** checks the saved support report and payment history after importing and replaying a settlement that lists a Failed payment. It covers both an exact amount and a one-piaster mismatch.
 
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
 

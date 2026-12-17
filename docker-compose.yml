@@ -20,11 +20,19 @@ services:
       DB_USER: ${DB_USER:-paylink}
       # Local development default; optional .env values override it.
       DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
+      ELECTROCO_URL: http://mock-billers:${ELECTROCO_PORT:-4101}
+      ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+      AQUACO_URL: http://mock-billers:${AQUACO_PORT:-4102}
+      TOPUPNET_URL: http://mock-billers:${TOPUPNET_PORT:-4103}
+      TOPUPNET_CALLBACK_URL: http://api:${PORT:-3000}/callbacks/topupnet
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     depends_on:
       postgres:
         condition: service_healthy
+      mock-billers:
+        condition: service_started
     healthcheck:
       test:
         - CMD
@@ -37,6 +45,19 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 5
+
+  mock-billers:
+    build: .
+    command: ["node", "dist/mock-billers/main.js"]
+    environment:
+      ELECTROCO_PORT: ${ELECTROCO_PORT:-4101}
+      AQUACO_PORT: ${AQUACO_PORT:-4102}
+      TOPUPNET_PORT: ${TOPUPNET_PORT:-4103}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+    ports:
+      - "127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}"
+      - "127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}"
+      - "127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}"
 
   postgres:
     image: postgres:17-bookworm
