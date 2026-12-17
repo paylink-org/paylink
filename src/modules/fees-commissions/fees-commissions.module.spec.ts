@@ -1,10 +1,10 @@
 import { Inject, Injectable, Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import { validateEnvironment } from '../../config/environment.js';
+import { AUDIT_LOG } from '../audit/domain/audit-log.js';
 import { FeeCalculator } from './domain/fee-calculator.js';
 import { loadFeeConfiguration } from './fee-config.js';
 import { FeesCommissionsModule } from './fees-commissions.module.js';
+import { RuntimeRulesService } from './runtime-rules.service.js';
 
 @Injectable()
 class FeeConsumer {
@@ -18,22 +18,17 @@ class FeeConsumer {
 class ConsumerModule {}
 
 it('exports the calculator to another module and reads the current configuration', async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValue(loadFeeConfiguration({ FEE_FIXED_MINOR: '275' }));
   const module = await Test.createTestingModule({
-    imports: [
-      ConfigModule.forRoot({
-        ignoreEnvFile: true,
-        validate: () =>
-          validateEnvironment({
-            DB_HOST: 'localhost',
-            DB_NAME: 'paylink_test',
-            DB_USER: 'paylink',
-            DB_PASSWORD: 'test-only',
-            FEE_FIXED_MINOR: '275',
-          }),
-      }),
-      ConsumerModule,
-    ],
-  }).compile();
+    imports: [ConsumerModule],
+  })
+    .overrideProvider(RuntimeRulesService)
+    .useValue({ read })
+    .overrideProvider(AUDIT_LOG)
+    .useValue({})
+    .compile();
 
   try {
     const calculator = module.get(FeeConsumer).calculator;
@@ -49,12 +44,7 @@ it('exports the calculator to another module and reads the current configuration
       totalMinor: 35275n,
     });
 
-    module
-      .get(ConfigService)
-      .set(
-        'FEE_CONFIGURATION',
-        loadFeeConfiguration({ FEE_FIXED_MINOR: '325' }),
-      );
+    read.mockResolvedValue(loadFeeConfiguration({ FEE_FIXED_MINOR: '325' }));
     expect(await calculator.calculateFee(request)).toEqual({
       amountMinor: 35000n,
       feeMinor: 325n,

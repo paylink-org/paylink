@@ -9,6 +9,13 @@ import type {
 
 @Injectable()
 export class PostgresAccounts {
+  async markVerified(tx: EntityManager, customerId: string): Promise<void> {
+    await tx.query(
+      "UPDATE accounts SET verification_level='Verified' WHERE id=$1",
+      [customerId],
+    );
+  }
+
   async create(
     tx: EntityManager,
     role: BuiltInRole,

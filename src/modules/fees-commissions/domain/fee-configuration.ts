@@ -1,3 +1,5 @@
+import type { EntityManager } from 'typeorm';
+
 export const BASIS_POINTS_PER_UNIT = 10_000n;
 
 export type FeeRule =
@@ -27,7 +29,7 @@ export interface FeeConfiguration {
 }
 
 export interface FeeConfigurationReader {
-  read(): Promise<FeeConfiguration>;
+  read(tx?: EntityManager): Promise<FeeConfiguration>;
 }
 
 export const FEE_CONFIGURATION_READER = Symbol('FEE_CONFIGURATION_READER');

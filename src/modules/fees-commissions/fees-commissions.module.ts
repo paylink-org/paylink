@@ -1,24 +1,19 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { AuditModule } from '../audit/audit.module.js';
 import { FeeCalculator } from './domain/fee-calculator.js';
 import {
   FEE_CONFIGURATION_READER,
-  type FeeConfiguration,
   type FeeConfigurationReader,
 } from './domain/fee-configuration.js';
+import { RuntimeRulesService } from './runtime-rules.service.js';
 
 @Module({
-  imports: [ConfigModule],
+  imports: [AuditModule],
   providers: [
+    RuntimeRulesService,
     {
       provide: FEE_CONFIGURATION_READER,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService): FeeConfigurationReader => ({
-        read: () =>
-          Promise.resolve(
-            config.getOrThrow<FeeConfiguration>('FEE_CONFIGURATION'),
-          ),
-      }),
+      useExisting: RuntimeRulesService,
     },
     {
       provide: FeeCalculator,
@@ -27,6 +22,6 @@ import {
         new FeeCalculator(configuration),
     },
   ],
-  exports: [FeeCalculator],
+  exports: [FeeCalculator, RuntimeRulesService],
 })
 export class FeesCommissionsModule {}

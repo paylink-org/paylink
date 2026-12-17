@@ -35,4 +35,54 @@ The caller provides an account ID as the actor or `null` for an authenticated sy
 - `AUDIT_LOG` is the exported injection token. The `AuditLog.append(record, tx?)` contract accepts actor, action, entity type/ID, reason, reference, optional exact amount and old/new data. Pass the same transaction when recording an administrative change or monetary operation.
 - Migration `1797548400000-AccountsWalletLedger` creates roles, permissions, role grants, accounts, ledger accounts, wallets, audit records, ledger entries and holds. The unique hold reference is retained now; Payment Processing can add its FK to `payments(reference)` when that table exists. Holds retain bill, fee, total and optional agent account so capture honors the quote.
 - Balances are sums of append-only ledger postings. Wallet-row locks serialize financial writers, and ordered multi-wallet locking protects agent commission transfers. Audit and postings commit atomically, with restrictive foreign keys and database append-only triggers. Task #7 adds the final application-role privilege separation and cross-module audit verification.
-- The persisted admin verification and rule updates are Task #9; payment orchestration, fraud and catalog owners can integrate these exported ports while completing their modules.
+- Task #9 adds persisted runtime rules, audited customer verification and the shared payment-limit interfaces described below.
+
+## Runtime administration (FR-2 and FR-24)
+
+Use the same bearer credential as the wallet routes. The account must have the persisted admin role and the corresponding `rules.manage` or `account.verify` permission.
+
+| Method and route | Request and response |
+| --- | --- |
+| `GET /admin/rules` | Returns the active rules as the six groups listed below. |
+| `PATCH /admin/rules/:rule` | Body `{"value": <rule object>}`. Replaces the named group and returns `{"rule": "<name>", "value": <saved object>}`. |
+| `PATCH /admin/customers/:id/verification` | Body `{"reason":"Documents verified"}`. Upgrades Basic to Verified and returns the customer status (`customerId`, lowercase `verificationLevel`, `blocked`, `blockedUntil`). A repeated upgrade returns the current status. |
+
+All responses use HTTP 200 on success. Missing or invalid authentication returns 401, insufficient role/permission returns 403, an unknown rule or customer returns 404 and invalid values return 400. Rule updates and first-time verification changes append the actor, timestamp, reason, previous and new values to `audit_records` in the same transaction.
+
+The rule objects use exact nonnegative integer strings for piasters and basis points. Each update supplies all fields belonging to its group.
+
+| Rule | Default value |
+| --- | --- |
+| `fixed` (electricity and water) | `{"amountMinor":"250"}` |
+| `mobile` | `{"rateBasisPoints":"150","minimumMinor":"100"}` |
+| `internet` | `{"thresholdMinor":"20000","lowerFeeMinor":"200","upperFeeMinor":"400"}` |
+| `promotion` | `null` (disabled). Enable with `{"billerCode":"AQUACO","startsOn":"2026-12-01","endsOn":"2026-12-31"}`. |
+| `commission` | `{"rateBasisPoints":"4000"}` |
+| `limits` | `{"minAmountMinor":"500","maxAmountMinor":"1000000","dailyLimitBasicMinor":"500000","dailyLimitVerifiedMinor":"3000000"}` |
+
+Rates are capped at 10,000 basis points. Dates must exist and start on or before the end date, inclusive in Cairo. Single-payment minimum and Basic daily limit must be positive, the maximum must be at least the minimum, and the Verified daily limit must be at least the Basic limit. Use the catalog's exact biller code for promotions.
+
+Migration `1797548500000-RuntimeRules` seeds the initial values from the approved defaults and any existing fee/limit environment overrides. Once seeded, PostgreSQL is authoritative and later environment changes do not reset saved rules. The fee calculator reads the row for each calculation. Updates lock the single row before reading its previous value and appending the audit.
+
+### Payment and fraud integration
+
+- Import `FeesCommissionsModule` to inject `FeeCalculator` and `RuntimeRulesService`. New inquiries call `calculateFee({ amountMinor, ruleKey, billerCode, pricedAt? })` and persist the returned amount, fee and total with the quote. Confirmation must pass the persisted terms to `WalletService.hold`. Commission is calculated from the retained fee at capture using the then-current configured rate.
+- In the payment's READ COMMITTED transaction, after resolving idempotency, call `AccountsService.lockCustomerForPayment(customerId, tx, now, agentId?)`. For agent payments, pass the agent ID so the method acquires the same ordered wallet locks as hold and finalize. The returned customer status includes the current verification level.
+- Supply a `DailyTotalsReader` bound to that same transaction. The provided `CairoDailyTotalsReader` accepts a `DailyPaymentReader.paymentsForDay(customerId, cairoDate)` adapter from Payment Processing that returns each payment's creation timestamp, current state and bill amount in piasters. Bound the database query by Cairo calendar date; for PostgreSQL a local date's start and next-date start can be converted with `AT TIME ZONE 'Africa/Cairo'`.
+- Esraa's `FraudChain` and limit handlers are compatible with `RuntimeLimitCheck`. Bind its configuration read to `runtimeRules.readLimits(tx)`. The check obtains one current rule snapshot, then calls the existing single and daily limit handlers. Include this check once in the fraud chain with the existing block and velocity checks. For example:
+
+```ts
+const status = await accounts.lockCustomerForPayment(customerId, tx, now, agentId);
+const limits = new RuntimeLimitCheck({ readLimits: () => runtimeRules.readLimits(tx) }, totalsForTransaction);
+const chain = new FraudChain([limits, accountBlockCheck, velocityCheck]);
+const result = await chain.evaluate({
+  customerId,
+  verificationLevel: status.verificationLevel,
+  billAmountMinor: storedQuote.amountMinor,
+  now,
+});
+```
+
+Only Completed, FundsHeld, SentToBiller and Unknown count on the customer's current Cairo calendar day. Limits apply to the bill amount, excluding the PayLink fee. Record the payment's rejection or FundsHeld transition and perform any monetary hold before committing the same transaction. The customer and optional agent locks serialize overlapping checks and holds.
+
+The current `task6` branch has no production quote/payment persistence or integrated block and velocity stores. The supplied reader/check and account lock are ready for the owners to wire into those modules. The real wallet tests verify preservation of retained quote terms and concurrent daily-limit checks with a test payment-history adapter.

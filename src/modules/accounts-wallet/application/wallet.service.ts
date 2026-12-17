@@ -568,7 +568,10 @@ export class WalletService {
           posting(income, 'Available', 'Credit', 'ServiceFee', hold.feeMinor),
         );
         if (agent) {
-          const commission = await this.fees.calculateCommission(hold.feeMinor);
+          const commission = await this.fees.calculateCommission(
+            hold.feeMinor,
+            manager,
+          );
           if (commission < 0n || commission > hold.feeMinor)
             throw new Error('Invalid agent commission');
           if (commission > 0n)

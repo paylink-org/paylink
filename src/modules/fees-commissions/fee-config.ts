@@ -17,7 +17,7 @@ function nonNegativeInteger(
   return BigInt(raw);
 }
 
-function calendarDate(value: unknown, name: string): string {
+export function calendarDate(value: unknown, name: string): string {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const date = new Date(`${value}T00:00:00Z`);
     if (

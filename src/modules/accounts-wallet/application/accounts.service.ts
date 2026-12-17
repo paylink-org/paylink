@@ -3,13 +3,16 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager } from 'typeorm';
+import { AUDIT_LOG, type AuditLog } from '../../audit/domain/audit-log.js';
 import { PostgresAccounts } from '../adapters/postgres-accounts.js';
+import { PostgresWalletStore } from '../adapters/postgres-wallet-store.js';
 import {
   isUuid,
   normalizePhone,
@@ -77,6 +80,8 @@ export class AccountsService {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly accounts: PostgresAccounts,
+    private readonly wallets: PostgresWalletStore,
+    @Inject(AUDIT_LOG) private readonly audit: AuditLog,
   ) {}
 
   registerCustomer(input: unknown): Promise<AccountRegistration> {
@@ -152,5 +157,74 @@ export class AccountsService {
         (account.blockedUntil !== null && account.blockedUntil > now),
       blockedUntil: account.blockedUntil,
     };
+  }
+
+  /** Take the same wallet-row lock as hold before reading fraud inputs. */
+  async lockCustomerForPayment(
+    customerId: string,
+    tx: EntityManager,
+    now = new Date(),
+    agentId?: string,
+  ): Promise<CustomerStatus> {
+    if (!tx.queryRunner?.isTransactionActive) {
+      throw new Error('An active payment transaction is required');
+    }
+    if (!isUuid(customerId) || (agentId !== undefined && !isUuid(agentId))) {
+      throw new NotFoundException('Customer not found');
+    }
+    const customer = customerId.toLowerCase();
+    const agent = agentId?.toLowerCase();
+    const wallets = await this.wallets.lockByOwners(
+      tx,
+      agent ? [customer, agent] : [customer],
+    );
+    if (
+      !wallets.some(
+        (wallet) => wallet.accountId === customer && wallet.role === 'customer',
+      )
+    ) {
+      throw new NotFoundException('Customer not found');
+    }
+    if (
+      agent &&
+      !wallets.some(
+        (wallet) => wallet.accountId === agent && wallet.role === 'agent',
+      )
+    ) {
+      throw new NotFoundException('Agent wallet not found');
+    }
+    return this.customerStatus(customer, now, tx);
+  }
+
+  async upgradeVerification(
+    customerId: string,
+    actorId: string,
+    reason: unknown,
+  ): Promise<CustomerStatus> {
+    return this.db.transaction('READ COMMITTED', async (tx) => {
+      const actor = await this.requireActor(actorId, tx);
+      if (actor.role !== 'admin')
+        throw new ForbiddenException('Only an admin can verify a customer');
+      requirePermission(actor, 'account.verify');
+      if (typeof reason !== 'string' || !reason.trim()) {
+        throw new BadRequestException('A verification reason is required');
+      }
+      const status = await this.lockCustomerForPayment(customerId, tx);
+      if (status.verificationLevel === 'verified') return status;
+      await this.accounts.markVerified(tx, customerId);
+      await this.audit.append(
+        {
+          actorId,
+          action: 'UpgradeVerification',
+          entityType: 'account',
+          entityId: customerId,
+          reason: reason.trim(),
+          oldValue: { verificationLevel: 'Basic' },
+          newValue: { verificationLevel: 'Verified' },
+        },
+        tx,
+      );
+      return { ...status, verificationLevel: 'verified' };
+    });
   }
 }
