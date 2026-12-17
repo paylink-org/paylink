@@ -250,3 +250,25 @@ The build passed, although npm warned that some existing development dependencie
 **Verification** · All 31 unit tests and 6 PostgreSQL integration tests passed. The publisher and observer reached 100% line and branch coverage. Payment transaction verification remains pending.
 
 **Evidence** · [Observer design and critique](design/observer.md), [observer tests](../src/modules/notifications/adapters/payment-outcome.observer.spec.ts) and [PostgreSQL integration tests](../test/notifications.e2e-spec.ts).
+
+## Phase 2 · Salma
+
+### Task #5 · Fee and commission Strategy
+
+- **Date** 17 December 2026
+- **Author and stage** Codex for Salma, Phase 2 implementation
+- **Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> now do task 5
+
+The Task #5 execution instructions called for tests of the approved fee and commission rules, exact integer arithmetic with half-up rounding, configurable strategy selection, and a quote that payment processing could retain.
+
+**Answer summary** · Implemented fixed, percentage with a minimum, tiered and promotional fee strategies behind `FeeCalculator`. The quote returns the amount, fee and total. The calculator also computes commission from the previously quoted fee.
+
+**Verdict** · Extracted the formulas from the first passing calculator so new algorithms would have their own implementations. Strengthened the wiring test to inject the exported calculator into a consumer module and verify configuration refresh and quote retention. Salma chose to keep the intermediate TDD work uncommitted.
+
+**Verification** · The development notes recorded two failing suites first, then 32 tests passing after implementation and 33 passing after the refactor and module wiring. The revised consumer test ran in a second passing 33-test run.
+
+**Evidence** · [Strategy note with before/after Git references](design/strategy.md), [calculator tests](../src/modules/fees-commissions/domain/fee-calculator.spec.ts) and [Nest consumer test](../src/modules/fees-commissions/fees-commissions.module.spec.ts).

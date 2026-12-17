@@ -286,6 +286,7 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 | Pattern | Problem solved | Implementation folders |
 |---|---|---|
 | [Observer](docs/design/observer.md) | Deliver committed payment outcomes to Notifications while keeping provider retries outside the payment transaction. | Publisher [`src/modules/payment-processing/`](src/modules/payment-processing/) · Subscriber [`src/modules/notifications/adapters/`](src/modules/notifications/adapters/) |
+| [Strategy](docs/design/strategy.md) | Select a configurable fee calculation while giving inquiry callers the same quote contract for every pricing rule. | [`src/modules/fees-commissions/`](src/modules/fees-commissions/) · [Fee TDD evidence](docs/fee-tdd-evidence.md) |
 
 ## Project documents
 
