@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { type INestApplication } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
@@ -17,6 +18,8 @@ import {
 import { WalletService } from '../src/modules/accounts-wallet/application/wallet.service.js';
 import type {
   HoldRequest,
+  HoldResult,
+  LedgerEntry,
   ReleaseRequest,
 } from '../src/modules/accounts-wallet/domain/wallet.js';
 import {
@@ -509,36 +512,213 @@ it('releases after verified refusal exactly once, records no fee or commission, 
   );
 });
 
-it('serializes competing reservations and leaves insufficient funds without a hold', async () => {
-  const customer = await customerWithMoney(40000n);
-  const first = holdFor(customer);
-  const second = holdFor(customer);
-  const results = await Promise.all([
-    wallets.hold(first),
-    wallets.hold(second),
-  ]);
-  expect(results.map((result) => result.outcome).sort()).toEqual([
-    'insufficient_funds',
-    'reserved',
-  ]);
-  expect(
-    await wallets.getBalance(walletId(customer), customer.account.id),
-  ).toEqual({
-    availableMinor: 4750n,
-    heldMinor: 35250n,
-  });
-  const rejectedReference =
-    results[0].outcome === 'insufficient_funds'
-      ? first.paymentReference
-      : second.paymentReference;
-  expect(await ledgerRows(rejectedReference)).toEqual([]);
-  expect(
-    await db.query(
-      'SELECT count(*)::int AS count FROM holds WHERE payment_reference=ANY($1::text[])',
-      [[first.paymentReference, second.paymentReference]],
-    ),
-  ).toEqual([{ count: 1 }]);
-});
+/**
+ * Hold the wallet row on a third connection until PostgreSQL reports both
+ * real reservation transactions waiting for a lock. Release the gate so
+ * they contend for the same committed balance.
+ */
+async function raceReservations(
+  customer: AccountRegistration,
+  requests: [HoldRequest, HoldRequest],
+): Promise<HoldResult[]> {
+  const gate = db.createQueryRunner();
+  const contenders = [db.createQueryRunner(), db.createQueryRunner()];
+  let settled: Promise<PromiseSettledResult<HoldResult>[]> | undefined;
+
+  try {
+    await gate.connect();
+    await gate.startTransaction('READ COMMITTED');
+    await gate.manager.query('SELECT id FROM wallets WHERE id=$1 FOR UPDATE', [
+      walletId(customer),
+    ]);
+
+    const pids: number[] = [];
+    for (const contender of contenders) {
+      await contender.connect();
+      await contender.startTransaction('READ COMMITTED');
+      const [connection] = await contender.manager.query<{ pid: number }[]>(
+        'SELECT pg_backend_pid() AS pid',
+      );
+      pids.push(connection.pid);
+    }
+    expect(new Set(pids).size).toBe(2);
+
+    const attempts = contenders.map(async (contender, index) => {
+      try {
+        const result = await wallets.hold(requests[index], contender.manager);
+        await contender.commitTransaction();
+        return result;
+      } catch (error) {
+        if (contender.isTransactionActive)
+          await contender.rollbackTransaction();
+        throw error;
+      }
+    });
+    settled = Promise.allSettled(attempts);
+
+    let bothWaiting = false;
+    const deadline = Date.now() + 2000;
+    do {
+      const locks = await gate.manager.query<{ blocked: boolean }[]>(
+        `SELECT cardinality(pg_blocking_pids(pid)) > 0 AS blocked
+         FROM unnest($1::int[]) AS contender(pid)`,
+        [pids],
+      );
+      bothWaiting = locks.length === 2 && locks.every((row) => row.blocked);
+      if (!bothWaiting) await delay(10);
+    } while (!bothWaiting && Date.now() < deadline);
+
+    expect(
+      bothWaiting,
+      'both independent reservations must contend for the wallet lock',
+    ).toBe(true);
+    await gate.commitTransaction();
+
+    return (await settled).map((result) => {
+      if (result.status === 'rejected') throw result.reason;
+      return result.value;
+    });
+  } finally {
+    // On any assertion failure release the gate before awaiting and closing the workers.
+    if (gate.isTransactionActive) await gate.rollbackTransaction();
+    if (settled) await settled;
+    for (const contender of contenders) {
+      if (contender.isTransactionActive) await contender.rollbackTransaction();
+      await contender.release();
+    }
+    await gate.release();
+  }
+}
+
+function assertNonNegativeLedger(history: LedgerEntry[]) {
+  const running = { Available: 0n, Held: 0n };
+  for (const entry of [...history].reverse()) {
+    running[entry.bucket] +=
+      entry.direction === 'Credit' ? entry.amountMinor : -entry.amountMinor;
+    expect(running[entry.bucket]).toBeGreaterThanOrEqual(0n);
+  }
+  return { availableMinor: running.Available, heldMinor: running.Held };
+}
+
+it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
+  'HC4 race %i: only one of two simultaneous payments can reserve a 400 EGP wallet',
+  async (run) => {
+    const customer = await customerWithMoney(40000n);
+    const first = holdFor(customer);
+    const second = holdFor(customer);
+    expect(first.paymentReference).not.toBe(second.paymentReference);
+    expect(
+      await wallets.getBalance(walletId(customer), customer.account.id),
+    ).toEqual({
+      availableMinor: 40000n,
+      heldMinor: 0n,
+    });
+
+    const results = await raceReservations(customer, [first, second]);
+    expect(results.map((result) => result.outcome).sort()).toEqual([
+      'insufficient_funds',
+      'reserved',
+    ]);
+    const winner = results.find((result) => result.outcome === 'reserved');
+    const loser = results.find(
+      (result) => result.outcome === 'insufficient_funds',
+    );
+    if (!winner || winner.outcome !== 'reserved' || !loser) {
+      throw new Error(
+        'Expected one FundsHeld reservation and one insufficient-funds rejection',
+      );
+    }
+    const winningReference = winner.hold.paymentReference;
+    const rejectedReference =
+      winningReference === first.paymentReference
+        ? second.paymentReference
+        : first.paymentReference;
+    expect(winner.hold).toMatchObject({ status: 'Active', totalMinor: 35250n });
+    expect(loser).toMatchObject({ availableMinor: 4750n });
+
+    const heldBalance = { availableMinor: 4750n, heldMinor: 35250n };
+    expect(
+      await wallets.getBalance(walletId(customer), customer.account.id),
+    ).toEqual(heldBalance);
+    expect(
+      await db.query(
+        'SELECT payment_reference, status, total::text FROM holds WHERE payment_reference=ANY($1::text[])',
+        [[first.paymentReference, second.paymentReference]],
+      ),
+    ).toEqual([
+      {
+        payment_reference: winningReference,
+        status: 'Active',
+        total: '352.50',
+      },
+    ]);
+
+    const history = await wallets.getHistory(
+      walletId(customer),
+      customer.account.id,
+    );
+    const reservedEntries = history.filter(
+      (entry) => entry.reference === winningReference,
+    );
+    expect(reservedEntries).toHaveLength(2);
+    expect(reservedEntries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          bucket: 'Available',
+          direction: 'Debit',
+          amountMinor: 35250n,
+          kind: 'Hold',
+        }),
+        expect.objectContaining({
+          bucket: 'Held',
+          direction: 'Credit',
+          amountMinor: 35250n,
+          kind: 'Hold',
+        }),
+      ]),
+    );
+    expect(
+      new Set(reservedEntries.map((entry) => entry.auditRecordId)).size,
+    ).toBe(1);
+    expect(await ledgerRows(rejectedReference)).toEqual([]);
+    expect(
+      await db.query('SELECT id FROM audit_records WHERE reference=$1', [
+        rejectedReference,
+      ]),
+    ).toEqual([]);
+    expect(
+      await db.query(
+        'SELECT count(*)::int AS missing FROM ledger_entries e LEFT JOIN audit_records a ON a.id=e.audit_record_id WHERE a.id IS NULL',
+      ),
+    ).toEqual([{ missing: 0 }]);
+    expect(assertNonNegativeLedger(history)).toEqual(heldBalance);
+
+    // Alternate verified provider outcomes, starting from the same contested reservation.
+    const outcome = {
+      paymentReference: winningReference,
+      actorId: null,
+      reason: 'HC4 test outcome',
+    };
+    const resolved =
+      run % 2 === 0
+        ? await wallets.release({ ...outcome, evidence: 'confirmed_failure' })
+        : await wallets.finalize({ ...outcome, evidence: 'confirmed_success' });
+    expect(resolved.hold.status).toBe(run % 2 === 0 ? 'Released' : 'Captured');
+    const finalBalance = {
+      availableMinor: run % 2 === 0 ? 40000n : 4750n,
+      heldMinor: 0n,
+    };
+    expect(
+      await wallets.getBalance(walletId(customer), customer.account.id),
+    ).toEqual(finalBalance);
+    expect(
+      assertNonNegativeLedger(
+        await wallets.getHistory(walletId(customer), customer.account.id),
+      ),
+    ).toEqual(finalBalance);
+    expect(await ledgerRows(rejectedReference)).toEqual([]);
+  },
+);
 
 it('rolls back a hold when the caller transaction or its audit append fails', async () => {
   const customer = await customerWithMoney();
