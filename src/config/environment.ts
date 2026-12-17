@@ -19,6 +19,32 @@ export function validateEnvironment(input: Record<string, unknown>) {
     return value;
   }
 
+  function text(name: string, fallback: string): string {
+    const value = input[name];
+    return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+  }
+
+  function url(name: string, fallback: string): string {
+    const value = text(name, fallback).replace(/\/+$/, '');
+    if (!/^https?:\/\/[^\s/]+/.test(value)) {
+      throw new Error(`${name} must be an http(s) URL`);
+    }
+    return value;
+  }
+
+  function positiveInt(name: string, fallback: number): number {
+    const value = input[name] ?? fallback;
+    if (!/^\d+$/.test(String(value)) || Number(value) < 1) {
+      throw new Error(`${name} must be a positive integer`);
+    }
+    return Number(value);
+  }
+
+  const electroCoVersion = text('ELECTROCO_API_VERSION', 'v1');
+  if (!['v1', 'v2'].includes(electroCoVersion)) {
+    throw new Error('ELECTROCO_API_VERSION must be v1 or v2');
+  }
+
   const nodeEnv = input.NODE_ENV ?? 'development';
   if (!['development', 'test', 'production'].includes(String(nodeEnv))) {
     throw new Error('NODE_ENV must be development, test, or production');
@@ -32,6 +58,19 @@ export function validateEnvironment(input: Record<string, unknown>) {
     DB_NAME: required('DB_NAME'),
     DB_USER: required('DB_USER'),
     DB_PASSWORD: required('DB_PASSWORD'),
+    BILLER_TIMEOUT_MS: positiveInt('BILLER_TIMEOUT_MS', 10000),
+    ELECTROCO_URL: url('ELECTROCO_URL', 'http://localhost:4101'),
+    ELECTROCO_API_VERSION: electroCoVersion as 'v1' | 'v2',
+    ELECTROCO_SIGNING_SECRET: text(
+      'ELECTROCO_SIGNING_SECRET',
+      'electroco-dev-secret',
+    ),
+    AQUACO_URL: url('AQUACO_URL', 'http://localhost:4102'),
+    TOPUPNET_URL: url('TOPUPNET_URL', 'http://localhost:4103'),
+    TOPUPNET_CALLBACK_URL: url(
+      'TOPUPNET_CALLBACK_URL',
+      'http://localhost:3000/callbacks/topupnet',
+    ),
   };
 }
 
