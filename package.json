@@ -14,6 +14,7 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main.js",
+    "mocks": "nest build && node --env-file-if-exists=.env dist/mock-billers/main.js",
     "migration:create": "typeorm migration:create",
     "notifications:status": "node --env-file-if-exists=.env dist/modules/notifications/adapters/status.cli.js",
     "reconcile": "node --env-file-if-exists=.env dist/modules/reconciliation/adapters/reconcile.cli.js",
