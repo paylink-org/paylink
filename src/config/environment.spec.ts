@@ -13,6 +13,7 @@ it('uses defaults and converts configured ports to numbers', () => {
     DB_PORT: 5432,
     NODE_ENV: 'development',
     NOTIFICATION_RETRY_INTERVAL_MS: 60000,
+    IDEMPOTENCY_TTL_MS: 86_400_000,
   });
   expect(
     validateEnvironment({ ...valid, PORT: '4000', DB_PORT: '15432' }),
@@ -82,4 +83,16 @@ it('rejects an unknown environment', () => {
   expect(() => validateEnvironment({ ...valid, NODE_ENV: 'invalid' })).toThrow(
     'NODE_ENV must be',
   );
+});
+
+it('parses the idempotency TTL and rejects invalid values', () => {
+  expect(
+    validateEnvironment({ ...valid, IDEMPOTENCY_TTL_MS: '3600000' })
+      .IDEMPOTENCY_TTL_MS,
+  ).toBe(3_600_000);
+  for (const value of ['', 'abc', '1.5', '0', '-1']) {
+    expect(() =>
+      validateEnvironment({ ...valid, IDEMPOTENCY_TTL_MS: value }),
+    ).toThrow('IDEMPOTENCY_TTL_MS must be');
+  }
 });
