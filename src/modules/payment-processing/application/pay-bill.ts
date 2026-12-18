@@ -29,6 +29,7 @@ import {
   type FeeQuotePort,
   type FraudCheckPort,
   type PaymentStore,
+  type TxContext,
   type WalletPort,
 } from './payment-ports.js';
 
@@ -201,6 +202,25 @@ export class PayBillService {
     reference: string,
     result: BillerPaymentResult,
     cause: string,
+    options: Parameters<PayBillService['settleOutcomeInTransaction']>[4] = {},
+  ): Promise<SettleResult> {
+    const { settled, event } = await this.deps.store.transaction((tx) =>
+      this.settleOutcomeInTransaction(tx, reference, result, cause, options),
+    );
+    if (event) void this.deps.events.publishAfterCommit(event);
+    return settled;
+  }
+
+  /**
+   * Same settle path inside a caller-owned transaction (reconciliation:
+   * payment state + wallet capture/release + settlement report commit or
+   * roll back together). Caller publishes the returned event after commit.
+   */
+  async settleOutcomeInTransaction(
+    tx: TxContext,
+    reference: string,
+    result: BillerPaymentResult,
+    cause: string,
     options: {
       countAsRequeryAttempt?: boolean;
       at?: Date;
@@ -212,7 +232,7 @@ export class PayBillService {
        */
       binding?: { billerReference?: string; amountMinor?: bigint };
     } = {},
-  ): Promise<SettleResult> {
+  ): Promise<{ settled: SettleResult; event: PaymentOutcome | null }> {
     const at = options.at ?? this.now();
     const existing = await this.deps.store.getByReference(reference);
     if (!existing) {
@@ -228,7 +248,7 @@ export class PayBillService {
       .catch(() => null);
     let event: PaymentOutcome | null = null;
 
-    const settled = await this.deps.store.transaction(async (tx) => {
+    const settled = await (async (tx: TxContext) => {
       const payment = await this.deps.store.lockByReference(tx, reference);
       if (!payment) {
         throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
@@ -515,12 +535,9 @@ export class PayBillService {
           return outcome(false, true);
         }
       }
-    });
+    })(tx);
 
-    if (event) {
-      void this.deps.events.publishAfterCommit(event);
-    }
-    return settled;
+    return { settled, event };
   }
 
   /**
