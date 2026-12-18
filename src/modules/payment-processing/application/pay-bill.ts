@@ -14,7 +14,10 @@ import {
   type PaymentRecord,
   type PaymentResponse,
 } from '../domain/payment-record.js';
-import { PaymentState } from '../domain/payment-state.js';
+import {
+  isTerminalPaymentState,
+  PaymentState,
+} from '../domain/payment-state.js';
 import { nextUnknownRequeryAt } from '../domain/unknown-requery.js';
 import type { PaymentEvents, PaymentOutcome } from '../payment-events.js';
 import {
@@ -305,13 +308,7 @@ export class PayBillService {
       // (paid/unknown/accepted after Failed/Rejected/Refunded, failed/
       // unknown after Completed): exact duplicates are no-ops, anything
       // else is refused + support-flagged with no money movement.
-      const terminalStates: readonly PaymentState[] = [
-        PaymentState.Completed,
-        PaymentState.Failed,
-        PaymentState.Refunded,
-        PaymentState.Rejected,
-      ];
-      if (terminalStates.includes(payment.state)) {
+      if (isTerminalPaymentState(payment.state)) {
         const duplicate =
           (result.status === 'completed' &&
             payment.state === PaymentState.Completed) ||
