@@ -22,3 +22,20 @@ export const ACTIVE_PAYMENT_STATES: readonly PaymentState[] = [
   PaymentState.SentToBiller,
   PaymentState.Unknown,
 ];
+
+/**
+ * States a later biller outcome must never overwrite: exact duplicates are
+ * no-ops, anything else is refused and support-flagged (settleOutcome).
+ * Failed is terminal for outcomes even though it may still move to Refunded
+ * through the refund path.
+ */
+export const TERMINAL_PAYMENT_STATES: readonly PaymentState[] = [
+  PaymentState.Completed,
+  PaymentState.Failed,
+  PaymentState.Refunded,
+  PaymentState.Rejected,
+];
+
+export function isTerminalPaymentState(state: PaymentState): boolean {
+  return TERMINAL_PAYMENT_STATES.includes(state);
+}
