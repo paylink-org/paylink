@@ -30,12 +30,35 @@ import {
 } from './application/payment-ports.js';
 import { UnknownRequeryWorker } from './application/unknown-requery-worker.js';
 import { PaymentEvents } from './payment-events.js';
-import { PaymentsController } from './presentation/payments.controller.js';
+import {
+  PaymentsController,
+  TOPUPNET_CALLBACK_SECRET,
+} from './presentation/payments.controller.js';
+import {
+  createSupportIdentity,
+  SUPPORT_IDENTITY,
+  type SupportAuthMode,
+} from './presentation/support-identity.js';
 
 @Module({
   imports: [ConfigModule, BillerIntegrationModule],
   controllers: [PaymentsController],
   providers: [
+    {
+      provide: SUPPORT_IDENTITY,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        createSupportIdentity(
+          config.getOrThrow<SupportAuthMode>('SUPPORT_AUTH_MODE'),
+          config.getOrThrow<string>('NODE_ENV'),
+        ),
+    },
+    {
+      provide: TOPUPNET_CALLBACK_SECRET,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        config.getOrThrow<string>('TOPUPNET_CALLBACK_SECRET'),
+    },
     PaymentEvents,
     PostgresIdempotencyStore,
     PostgresPaymentStore,
