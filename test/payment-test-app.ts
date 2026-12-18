@@ -1,21 +1,32 @@
 import { randomUUID } from 'node:crypto';
-import { Test } from '@nestjs/testing';
+import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { NotificationDeliveries1797408000000 } from '../src/database/migrations/1797408000000-NotificationDeliveries.js';
 import { SettlementReports1797408100000 } from '../src/database/migrations/1797408100000-SettlementReports.js';
 import { IdempotencyRecords1797408200000 } from '../src/database/migrations/1797408200000-IdempotencyRecords.js';
+import { Payments1797408300000 } from '../src/database/migrations/1797408300000-Payments.js';
 
-export async function startPaymentTestApp() {
+export async function startPaymentTestApp(options?: {
+  configure?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
+}) {
   const schema = 'payments_' + randomUUID().replaceAll('-', '');
   vi.stubEnv('PGOPTIONS', '-c search_path=' + schema);
+  // Known callback secret so e2e specs can sign TopUpNet callbacks the
+  // way the mock does; forged-callback tests sign with a different one.
+  vi.stubEnv('TOPUPNET_CALLBACK_SECRET', 'e2e-callback-secret');
   const { AppModule } = await import('../src/app.module.js');
-  const app = await Test.createTestingModule({
+  let builder = Test.createTestingModule({
     imports: [AppModule],
-  }).compile();
+  });
+  if (options?.configure) {
+    builder = options.configure(builder);
+  }
+  const app = await builder.compile();
   const db = app.get(DataSource);
   const notifications = new NotificationDeliveries1797408000000();
   const settlements = new SettlementReports1797408100000();
   const idempotency = new IdempotencyRecords1797408200000();
+  const payments = new Payments1797408300000();
 
   await db.query('CREATE SCHEMA ' + schema);
   expect(await db.query('SELECT current_schema()')).toEqual([
@@ -26,6 +37,7 @@ export async function startPaymentTestApp() {
     await notifications.up(runner);
     await settlements.up(runner);
     await idempotency.up(runner);
+    await payments.up(runner);
   } finally {
     await runner.release();
   }
@@ -38,6 +50,7 @@ export async function startPaymentTestApp() {
       await db.initialize();
       const runner = db.createQueryRunner();
       try {
+        await payments.down(runner);
         await idempotency.down(runner);
         await settlements.down(runner);
         await notifications.down(runner);

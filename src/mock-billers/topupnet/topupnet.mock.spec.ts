@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { verifyRequestSignature } from '../../common/hmac-signature.js';
 import { TopUpNetMock } from './topupnet.mock.js';
 
 describe('TopUpNetMock', () => {
@@ -8,17 +9,25 @@ describe('TopUpNetMock', () => {
   let base: string;
   let callbackUrl: string;
   let received: Array<{ paymentReference: string; status: string }>;
+  let receivedSignatures: Array<string | undefined>;
+  let receivedRawBodies: string[];
   const receiver = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
-      received.push(JSON.parse(Buffer.concat(chunks).toString()));
+      const rawBody = Buffer.concat(chunks).toString();
+      receivedRawBodies.push(rawBody);
+      const sig = req.headers['x-signature'];
+      receivedSignatures.push(Array.isArray(sig) ? sig[0] : sig);
+      received.push(JSON.parse(rawBody));
       res.writeHead(200).end();
     });
   });
 
   beforeEach(async () => {
     received = [];
+    receivedSignatures = [];
+    receivedRawBodies = [];
     base = `http://127.0.0.1:${await mock.listen(0)}`;
     await new Promise<void>((resolve) =>
       receiver.listen(0, '127.0.0.1', resolve),
@@ -54,6 +63,31 @@ describe('TopUpNetMock', () => {
 
     await wait(150);
     expect(received).toEqual([{ paymentReference: 'T1', status: 'success' }]);
+  });
+
+  it('signs callbacks with the shared HMAC secret (method+path+raw body)', async () => {
+    await topUp('TSIG');
+    await wait(150);
+    expect(received).toHaveLength(1);
+    expect(
+      verifyRequestSignature({
+        secret: 'topupnet-dev-secret',
+        method: 'POST',
+        path: '/cb',
+        body: receivedRawBodies[0],
+        signature: receivedSignatures[0],
+      }),
+    ).toBe(true);
+    // A receiver configured with a different secret rejects it.
+    expect(
+      verifyRequestSignature({
+        secret: 'some-other-secret',
+        method: 'POST',
+        path: '/cb',
+        body: receivedRawBodies[0],
+        signature: receivedSignatures[0],
+      }),
+    ).toBe(false);
   });
 
   it('sends a failed callback when the outcome is failed', async () => {

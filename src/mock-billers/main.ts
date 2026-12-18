@@ -9,7 +9,9 @@ const electroCo = new ElectroCoMock({
   signingSecret: process.env.ELECTROCO_SIGNING_SECRET ?? 'electroco-dev-secret',
 });
 const aquaCo = new AquaCoMock();
-const topUpNet = new TopUpNetMock();
+const topUpNet = new TopUpNetMock({
+  callbackSecret: process.env.TOPUPNET_CALLBACK_SECRET ?? 'topupnet-dev-secret',
+});
 
 const started = await Promise.all([
   electroCo.listen(port('ELECTROCO_PORT', 4101)),

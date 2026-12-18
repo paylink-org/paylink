@@ -97,6 +97,8 @@ export function validateEnvironment(input: Record<string, unknown>) {
     );
   }
 
+  // TopUpNet callbacks settle/refund payments, so they must be
+  // HMAC-authenticated. A known dev secret is only acceptable locally.
   const topUpNetCallbackSecret = text(
     'TOPUPNET_CALLBACK_SECRET',
     'topupnet-dev-secret',
