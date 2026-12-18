@@ -70,7 +70,7 @@ export class FeeCalculator {
     };
   }
 
-  /** The payment flow calls this only for a confirmed agent payment. */
+  /** Snapshot the configured commission on the retained fee when funds are held. */
   async calculateCommission(
     quotedFeeMinor: bigint,
     tx?: EntityManager,

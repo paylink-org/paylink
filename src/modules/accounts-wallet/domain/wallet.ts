@@ -1,4 +1,7 @@
-import type { FeeQuote } from '../../fees-commissions/domain/fee-calculator.js';
+import type {
+  FeeQuote,
+  FeeRequest,
+} from '../../fees-commissions/domain/fee-calculator.js';
 
 export interface WalletRecord {
   id: string;
@@ -23,6 +26,9 @@ export type LedgerKind =
   | 'BillCharge'
   | 'ServiceFee'
   | 'AgentCommission'
+  | 'CompletedRefundBill'
+  | 'CompletedRefundFee'
+  | 'CommissionReversal'
   | 'Compensation';
 
 export interface LedgerPosting {
@@ -50,6 +56,16 @@ export interface LedgerEntry {
 
 export type HoldStatus = 'Active' | 'Captured' | 'Released';
 
+export interface WalletFeeQuote extends FeeQuote {
+  quoteId: string;
+  billerCode: string;
+  ruleKey: string;
+}
+
+export interface WalletFeeQuoteRequest extends FeeRequest {
+  customerId: string;
+}
+
 export interface HoldRecord extends FeeQuote {
   id: string;
   walletId: string;
@@ -57,6 +73,8 @@ export interface HoldRecord extends FeeQuote {
   agentId: string | null;
   paymentReference: string;
   status: HoldStatus;
+  quoteId: string | null;
+  commissionMinor: bigint;
 }
 
 export interface HoldRequest {
@@ -64,7 +82,9 @@ export interface HoldRequest {
   agentId?: string;
   actorId: string;
   paymentReference: string;
-  quote: FeeQuote;
+  // Plain quotes can only replay an existing pre-migration hold. New
+  // reservations require a persisted WalletFeeQuote issued by the server.
+  quote: FeeQuote | WalletFeeQuote;
 }
 
 export type HoldResult =
@@ -83,6 +103,20 @@ export interface ReleaseRequest extends Resolution {
 
 export interface FinalizeRequest extends Resolution {
   evidence: 'confirmed_success';
+}
+
+/** The immutable monetary terms of the payment being refunded. */
+export interface CapturedPayment extends FeeQuote {
+  paymentReference: string;
+  customerId: string;
+  agentId: string | null;
+}
+
+export interface CompletedRefundPosting extends CapturedPayment {
+  refundId: string;
+  actorId: string;
+  reason: string;
+  commissionMinor: bigint;
 }
 
 export interface ResolutionResult {

@@ -166,4 +166,41 @@ describe('feeForRule (requirements §3.1 shapes)', () => {
     expect(feeForRule(rule, 20_000n)).toBe(200n);
     expect(feeForRule(rule, 20_001n)).toBe(400n);
   });
+
+  it('caps every rule at the actual bill and returns zero for a zero bill', () => {
+    const rules = [
+      { kind: 'flat', feeMinor: 250n },
+      { kind: 'percentage', basisPoints: 150, minFeeMinor: 100n },
+      {
+        kind: 'tiered',
+        thresholdMinor: 20000n,
+        feeAtOrBelowMinor: 200n,
+        feeAboveMinor: 400n,
+      },
+    ] as const;
+    for (const rule of rules) {
+      expect(feeForRule(rule, 50n)).toBe(50n);
+      expect(feeForRule(rule, 0n)).toBe(0n);
+    }
+    expect(() =>
+      feeForRule({ kind: 'percentage', basisPoints: 10001 }, 100n),
+    ).toThrow();
+    expect(() =>
+      feeForRule(
+        { kind: 'percentage', basisPoints: 150, maxFeeMinor: -1n },
+        100n,
+      ),
+    ).toThrow();
+    expect(() =>
+      feeForRule(
+        {
+          kind: 'tiered',
+          thresholdMinor: -1n,
+          feeAtOrBelowMinor: 200n,
+          feeAboveMinor: 400n,
+        },
+        100n,
+      ),
+    ).toThrow();
+  });
 });

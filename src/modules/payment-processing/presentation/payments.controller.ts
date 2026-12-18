@@ -9,6 +9,14 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
+import {
+  ApiBody,
+  ApiHeader,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { verifyRequestSignature } from '../../../common/hmac-signature.js';
 import {
@@ -38,6 +46,35 @@ import {
 export const TOPUPNET_CALLBACK_SECRET = Symbol('TOPUPNET_CALLBACK_SECRET');
 export const TOPUPNET_CALLBACK_PATH = '/callbacks/topupnet';
 
+const billBodySchema = {
+  type: 'object',
+  required: ['billerCode', 'billerReference'],
+  properties: {
+    billerCode: { type: 'string', example: 'ELECTROCO' },
+    billerReference: { type: 'string', example: '1000001' },
+    amount: { type: 'string', example: '350.00', description: 'EGP decimal' },
+    customerInput: {
+      type: 'object',
+      additionalProperties: { type: 'string' },
+    },
+  },
+};
+
+const reasonBodySchema = {
+  type: 'object',
+  properties: { reason: { type: 'string' } },
+};
+
+const customerHeader = {
+  name: 'x-customer-id',
+  required: true,
+  description: 'Customer identity (placeholder until the auth module lands)',
+};
+const supportHeaders = [
+  { name: 'x-role', required: true, description: 'Must be a support role' },
+  { name: 'x-actor-id', required: true, description: 'Support agent id' },
+];
+
 /**
  * HTTP surface for orchestration.
  *
@@ -61,6 +98,7 @@ export const TOPUPNET_CALLBACK_PATH = '/callbacks/topupnet';
  * idempotency conflict 409, bill not found 404, biller unavailable 502,
  * unbound port/adapter 501.
  */
+@ApiTags('Payments')
 @Controller()
 export class PaymentsController {
   constructor(
@@ -73,6 +111,11 @@ export class PaymentsController {
   ) {}
 
   @Post('payments/inquiry')
+  @ApiOperation({ summary: 'Look up a bill and its fee before paying' })
+  @ApiBody({ schema: billBodySchema })
+  @ApiResponse({ status: 200, description: 'Bill details and fee' })
+  @ApiResponse({ status: 404, description: 'Bill not found' })
+  @ApiResponse({ status: 502, description: 'Biller unavailable' })
   async inquiry(
     @Body() body: Record<string, unknown>,
     @Res() res: Response,
@@ -86,6 +129,21 @@ export class PaymentsController {
   }
 
   @Post('payments')
+  @ApiOperation({ summary: 'Pay a bill (idempotent per customer)' })
+  @ApiHeader(customerHeader)
+  @ApiHeader({
+    name: 'idempotency-key',
+    required: true,
+    description: 'Same key with a different payload is rejected (409)',
+  })
+  @ApiBody({ schema: billBodySchema })
+  @ApiResponse({ status: 201, description: 'Payment completed' })
+  @ApiResponse({ status: 202, description: 'Still confirming with the biller' })
+  @ApiResponse({ status: 200, description: 'Refunded, with state and reason' })
+  @ApiResponse({ status: 400, description: 'Missing customer or bad body' })
+  @ApiResponse({ status: 409, description: 'Idempotency key conflict' })
+  @ApiResponse({ status: 422, description: 'Rejected (funds, fraud, limits)' })
+  @ApiResponse({ status: 502, description: 'Biller unavailable' })
   async pay(
     @Body() body: Record<string, unknown>,
     @Headers('x-customer-id') customerId: string | undefined,
@@ -116,6 +174,11 @@ export class PaymentsController {
   }
 
   @Get('payments/:reference')
+  @ApiOperation({ summary: "Get one of the customer's payments" })
+  @ApiHeader(customerHeader)
+  @ApiParam({ name: 'reference', description: 'Payment reference' })
+  @ApiResponse({ status: 200, description: 'Payment state and history' })
+  @ApiResponse({ status: 404, description: 'Payment not found' })
   async getPayment(
     @Param('reference') reference: string,
     @Headers('x-customer-id') customerId: string | undefined,
@@ -138,6 +201,14 @@ export class PaymentsController {
 
   /** Support search by reference with full history (FR-20 / US-27). */
   @Get('support/payments/:reference')
+  @ApiTags('Support')
+  @ApiOperation({ summary: 'Support: search a payment with full history' })
+  @ApiHeader(supportHeaders[0]!)
+  @ApiHeader(supportHeaders[1]!)
+  @ApiParam({ name: 'reference', description: 'Payment reference' })
+  @ApiResponse({ status: 200, description: 'Payment with full history' })
+  @ApiResponse({ status: 403, description: 'Not a support identity' })
+  @ApiResponse({ status: 404, description: 'Payment not found' })
   async supportSearchPayment(
     @Param('reference') reference: string,
     @Headers('x-role') role: string | undefined,
@@ -155,6 +226,14 @@ export class PaymentsController {
 
   /** Support blocks an account with a reason (FR-21 / US-28). */
   @Post('support/accounts/:accountId/block')
+  @ApiTags('Support')
+  @ApiOperation({ summary: 'Support: block an account' })
+  @ApiHeader(supportHeaders[0]!)
+  @ApiHeader(supportHeaders[1]!)
+  @ApiParam({ name: 'accountId' })
+  @ApiBody({ schema: reasonBodySchema })
+  @ApiResponse({ status: 200, description: 'Account blocked' })
+  @ApiResponse({ status: 403, description: 'Not a support identity' })
   async supportBlockAccount(
     @Param('accountId') accountId: string,
     @Body() body: Record<string, unknown>,
@@ -178,6 +257,14 @@ export class PaymentsController {
 
   /** Support unblocks an account (FR-21 / US-28). */
   @Post('support/accounts/:accountId/unblock')
+  @ApiTags('Support')
+  @ApiOperation({ summary: 'Support: unblock an account' })
+  @ApiHeader(supportHeaders[0]!)
+  @ApiHeader(supportHeaders[1]!)
+  @ApiParam({ name: 'accountId' })
+  @ApiBody({ schema: reasonBodySchema })
+  @ApiResponse({ status: 200, description: 'Account unblocked' })
+  @ApiResponse({ status: 403, description: 'Not a support identity' })
   async supportUnblockAccount(
     @Param('accountId') accountId: string,
     @Body() body: Record<string, unknown>,
@@ -204,6 +291,26 @@ export class PaymentsController {
    * settled. Duplicate/conflicting signed callbacks settle safely.
    */
   @Post('callbacks/topupnet')
+  @ApiTags('Callbacks')
+  @ApiOperation({ summary: 'TopUpNet payment outcome callback (signed)' })
+  @ApiHeader({
+    name: 'x-signature',
+    required: true,
+    description: 'HMAC-SHA256 over METHOD, path and raw body',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['paymentReference', 'status'],
+      properties: {
+        paymentReference: { type: 'string' },
+        status: { type: 'string', example: 'completed' },
+      },
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Settled state reported' })
+  @ApiResponse({ status: 401, description: 'Invalid or missing signature' })
+  @ApiResponse({ status: 404, description: 'Unknown payment reference' })
   async topUpNetCallback(
     @Body() body: Record<string, unknown>,
     @Headers('x-signature') signature: string | undefined,

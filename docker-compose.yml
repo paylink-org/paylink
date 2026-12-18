@@ -9,7 +9,7 @@ x-environment: &environment
   TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
 
 x-runtime: &runtime
-  image: ${COMPOSE_PROJECT_NAME}-api
+  image: ${PAYLINK_IMAGE:-${COMPOSE_PROJECT_NAME}-api:local}
   pull_policy: never
   depends_on:
     migrate:
@@ -25,6 +25,7 @@ services:
       <<: *environment
       PAYLINK_ROLE: api
       PORT: ${PORT:-3000}
+      ALLOW_SIMULATED_CARD_TOPUP: ${ALLOW_SIMULATED_CARD_TOPUP:-false}
       NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
       FEE_FIXED_MINOR: ${FEE_FIXED_MINOR:-}
       FEE_MOBILE_RATE_BPS: ${FEE_MOBILE_RATE_BPS:-}
@@ -50,14 +51,14 @@ services:
       UNKNOWN_REQUERY_POLL_MS: ${UNKNOWN_REQUERY_POLL_MS:-30000}
       AGENT_COMMISSION_PERCENT: ${AGENT_COMMISSION_PERCENT:-40}
     ports:
-      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
+      - '127.0.0.1:${PORT:-3000}:${PORT:-3000}'
     depends_on:
       redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
       mock-billers:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -72,9 +73,9 @@ services:
       retries: 5
 
   migrate:
-    image: ${COMPOSE_PROJECT_NAME}-api
+    image: ${PAYLINK_IMAGE:-${COMPOSE_PROJECT_NAME}-api:local}
     pull_policy: never
-    command: ["npm", "run", "database:setup"]
+    command: ['npm', 'run', 'database:setup']
     environment:
       NODE_ENV: ${NODE_ENV:-development}
       TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
@@ -104,18 +105,32 @@ services:
         condition: service_healthy
 
   mock-billers:
-    image: ${COMPOSE_PROJECT_NAME}-api
+    image: ${PAYLINK_IMAGE:-${COMPOSE_PROJECT_NAME}-api:local}
     pull_policy: never
-    command: ["node", "dist/mock-billers/main.js"]
+    command: ['node', 'dist/mock-billers/main.js']
     environment:
       ELECTROCO_PORT: ${ELECTROCO_PORT:-4101}
       AQUACO_PORT: ${AQUACO_PORT:-4102}
       TOPUPNET_PORT: ${TOPUPNET_PORT:-4103}
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
     ports:
-      - "127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}"
-      - "127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}"
-      - "127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}"
+      - '127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}'
+      - '127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}'
+      - '127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          Promise.all(['ELECTROCO_PORT','AQUACO_PORT','TOPUPNET_PORT'].map(port =>
+          fetch('http://127.0.0.1:' + process.env[port] + '/_control', { signal: AbortSignal.timeout(3000) })))
+          .then(results => process.exit(results.every(result => result.ok) ? 0 : 1)).catch(() => process.exit(1))
+      interval: 5s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
 
   notifications:
     <<: *runtime
@@ -132,11 +147,18 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    command:
+      [
+        'redis-server',
+        '--appendonly',
+        'yes',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ['CMD', 'redis-cli', 'ping']
       interval: 2s
       retries: 10
 
@@ -149,7 +171,11 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"',
+        ]
       start_period: 120s
       interval: 5s
       timeout: 5s

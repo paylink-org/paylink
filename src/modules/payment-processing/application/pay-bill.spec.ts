@@ -336,7 +336,7 @@ function setup() {
     })),
   };
   const events = {
-    publishAfterCommit: vi.fn(() => {
+    publishAfterCommit: vi.fn(async () => {
       log.push('event');
       return Promise.resolve();
     }),

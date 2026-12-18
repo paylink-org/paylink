@@ -725,6 +725,11 @@ export class PayBillService {
               paymentReference: reference,
               customerId: cmd.customerId,
               totalMinor: priced.totalMinor,
+              amountMinor: priced.amountMinor,
+              feeMinor: priced.feeMinor,
+              billerCode: priced.catalog.code,
+              service: priced.catalog.service,
+              agentId: cmd.agentId,
             });
           } catch (error) {
             if (error instanceof InsufficientFundsError) {

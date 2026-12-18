@@ -100,6 +100,8 @@ docker compose -f paylink/docker-compose.yml up --build -d --wait
 
 Compose runs PostgreSQL, Redis, the mock billers, the API and separate notifications and reconciliation workers. The one-shot `migrate` service applies migrations and prepares the restricted application login before the API and workers start. Check [API health](http://localhost:3000/health) for `status: "ok"` and a database status of `up`.
 
+The API also waits for all three mock-biller HTTP endpoints. The API, migration, mock billers and both Redis-backed workers use the same application image. For commit-tagged images, the main-triggered Compose workflow, and the tested rollback procedure, see [deployment and rollback](docs/design/deployment.md).
+
 Enter the repository before running further commands. These commands show service status, follow logs (press Ctrl+C to exit) and stop the stack.
 
 ```bash
@@ -131,6 +133,8 @@ Development environment variables:
 > PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the schema-owner password in `.env` does not change that database user's password. The database setup service prepares the application login and refreshes its restricted permissions. Compose supplies only the application login to the API container.
 
 Outside Compose, use the schema owner's `DB_USER`, `DB_PASSWORD` and separate `DB_APP_USER`, `DB_APP_PASSWORD` for `npm run database:setup`. For API and worker processes, set `DB_USER` and `DB_PASSWORD` to the restricted application login. Provide `DB_HOST` and `DB_NAME` for both. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535. The Docker image defaults to `NODE_ENV=production`. Local Compose defaults to `development` for the simulated billers. To run Compose in production mode, set `NODE_ENV=production` and provide a private `TOPUPNET_CALLBACK_SECRET`. Invalid configuration stops startup.
+
+Wallet registration is a public academic demo stub that creates Basic customers with empty wallets and random bearer credentials. Protected wallet routes require the bearer credential, with identity headers rejected. The card top-up is also simulated. In production mode it is disabled unless `ALLOW_SIMULATED_CARD_TOPUP=true` is explicitly set for a demo. See the [wallet contract](docs/design/wallet-contract.md) for retained fee quotes, commission snapshots, declined top-up audit and trusted internal payment ports.
 
 ### Health check
 
@@ -231,7 +235,7 @@ The Payment Processing simulator reads `simulated_settlement_payments` and recor
 
 ## Phase 2 status
 
-See the [verification checklist](docs/gate-checklist.md) for test counts, coverage, startup evidence and remaining integration work. The API starts with the database and workers. A live payment still requires the port bindings listed below.
+Implemented in Phase 2 (gate rerun Dec 18: 20 tables / 10 migrations PASS, HC1–HC8 present PASS, coverage config enforces 70% threshold; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
 
 - **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
 - **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
@@ -273,11 +277,11 @@ npm run test:e2e
 
 ### Known gaps
 
-- **Port bindings:** wallet/ledger, fraud, catalog, fees, customer directory and audit ports bind explicit `NotConfigured` adapters (HTTP 501) until teammates' modules merge and bind — no fake money movement.
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
-- **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
+- **Biller timeout: 10 seconds** — `BILLER_TIMEOUT_MS` defaults to 10000 (requirements pack).
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
-- **Support lookup** reads channel, status and attempts from stored deliveries. Full support responses still require the ledger binding.
+- **Support lookup** reads channel, status and attempts from stored deliveries.
+- **Table-count gate passed:** 20 tables, 10 migrations (gate requires ≥10 tables).
 
 ## Repository guide
 
@@ -383,7 +387,7 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 
 ## Phase 2 status
 
-See the [verification checklist](docs/gate-checklist.md) for test counts, coverage, startup evidence and remaining integration work. The API starts with the database and workers. A live payment still requires the port bindings listed below.
+Implemented in Phase 2 (gate rerun Dec 18: 20 tables / 10 migrations PASS, HC1–HC8 present PASS, coverage config enforces 70% threshold; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
 
 - **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
 - **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
@@ -425,11 +429,11 @@ npm run test:e2e
 
 ### Known gaps
 
-- **Port bindings:** wallet/ledger, fraud, catalog, fees, customer directory and audit ports bind explicit `NotConfigured` adapters (HTTP 501) until teammates' modules merge and bind — no fake money movement.
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
-- **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
+- **Biller timeout: 10 seconds** — `BILLER_TIMEOUT_MS` defaults to 10000 (requirements pack).
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
-- **Support lookup** reads channel, status and attempts from stored deliveries. Full support responses still require the ledger binding.
+- **Support lookup** reads channel, status and attempts from stored deliveries.
+- **Table-count gate passed:** 20 tables, 10 migrations (gate requires ≥10 tables).
 
 ## Repository guide
 
