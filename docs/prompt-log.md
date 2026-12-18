@@ -200,9 +200,6 @@ The build passed, although npm warned that some existing development dependencie
 **Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
 
 ### S-02 · Daily settlement reconciliation
-## Phase 2 · Sharaf
-
-### S-01 · Payment notifications
 
 **Date** 16 December 2026  
 **Author and stage** Codex for Sharaf, Phase 2 implementation  
@@ -216,20 +213,28 @@ The build passed, although npm warned that some existing development dependencie
 
 **Verdict** · Moved resolution decisions out of the PostgreSQL adapter so the application controls the workflow. PostgreSQL tests verified rollback and concurrent replay. Payment transitions use a simulator until wallet and ledger operations are available.
 
-### S-04 · HC5 and HC7 integration tests
-
-**Date** 16 December 2026  
-**Author and stage** Codex for Sharaf, Phase 2 integration testing  
-> Read the Sharaf handoff and implement the first task. Follow the repository instructions, use clean architecture and cover the scenarios with tests.
-
-**Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
-
-**Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
-
 ### S-03 · Observer for payment notifications
 
 **Date** 16 December 2026  
-**Author and stage** Codex for Sharaf, Phase 2 implementation and testing  
+**Author and stage** Codex for Sharaf, Phase 2 implementation and testing
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Read the Sharaf handoff and implement task #38. Follow the repository instructions, apply clean architecture and clean code, and test all scenarios.
+
+**Answer summary** · Moved the existing RxJS subscription into a dedicated NestJS observer, published immutable payment snapshots and added six tests for subscriber independence, error recovery and shutdown.
+
+**Verdict** · Kept the existing publisher and corrected the failed-payment integration test. It previously called the notification service directly, so it could pass with a broken subscription. The revised test publishes the failure and verifies that replay produces only one delivery per channel.
+
+**Verification** · All 31 unit tests and 6 PostgreSQL integration tests passed. The publisher and observer reached 100% line and branch coverage. Payment transaction verification remains pending.
+
+**Evidence** · [Observer design and critique](design/observer.md), [observer tests](../src/modules/notifications/adapters/payment-outcome.observer.spec.ts) and [PostgreSQL integration tests](../test/notifications.e2e-spec.ts).
+
+### S-04 · HC5 and HC7 integration tests
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 integration testing
 **Tool and model** OpenAI Codex, GPT-6
 
 **Prompt**
@@ -241,15 +246,47 @@ The build passed, although npm warned that some existing development dependencie
 **Verdict** · Strengthened HC5 because checking a frozen event alone could miss a database reversal. The test now reads the simulated payment at each SMS attempt and after exhaustion. It supplies the event after commit until Payment Processing publishes it.
 
 **Evidence** · [PostgreSQL hard-case tests](../test/payment-hard-cases.e2e-spec.ts).
-> Read the Sharaf handoff and implement task #38. Follow the repository instructions, apply clean architecture and clean code, and test all scenarios.
 
-**Answer summary** · Moved the existing RxJS subscription into a dedicated NestJS observer, published immutable payment snapshots and added six tests for subscriber independence, error recovery and shutdown.
+### S-05 · Message broker draft
 
-**Verdict** · Kept the existing publisher and corrected the failed-payment integration test. It previously called the notification service directly, so it could pass with a broken subscription. The revised test publishes the failure and verifies that replay produces only one delivery per channel.
+**Date** 16 December 2026
 
-**Verification** · All 31 unit tests and 6 PostgreSQL integration tests passed. The publisher and observer reached 100% line and branch coverage. Payment transaction verification remains pending.
+**Author and stage** Codex for Sharaf, Phase 2 architecture and testing
 
 **Evidence** · [Observer design and critique](design/observer.md), [observer tests](../src/modules/notifications/adapters/payment-outcome.observer.spec.ts) and [PostgreSQL integration tests](../test/notifications.e2e-spec.ts).
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Implement message broker separation for payment outcomes, run Notifications and Reconciliation independently, and cover the outage scenarios.
+
+**Answer summary** · Used NestJS BullMQ with separate Redis queues. Each worker validates its payload and waits for PostgreSQL before acknowledging the job. Reconciliation receives only the fields it needs.
+
+**Verdict** · Corrected the assumption that installing BullMQ also installs its Redis client. The first container test failed to publish. Adding ioredis explicitly restored publication. The simulation still needs a real post-commit payment producer.
+
+**Evidence** · [Decision record](design/payment-broker.md) and [Compose outage tests](../test/broker.compose-spec.ts).
+
+## Phase 2 · Salma
+
+### Task #5 · Fee and commission Strategy
+
+- **Date** 17 December 2026
+- **Author and stage** Codex for Salma, Phase 2 implementation
+- **Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> now do task 5
+
+The Task #5 execution instructions called for tests of the approved fee and commission rules, exact integer arithmetic with half-up rounding, configurable strategy selection, and a quote that payment processing could retain.
+
+**Answer summary** · Implemented fixed, percentage with a minimum, tiered and promotional fee strategies behind `FeeCalculator`. The quote returns the amount, fee and total. The calculator also computes commission from the previously quoted fee.
+
+**Verdict** · Extracted the formulas from the first passing calculator so new algorithms would have their own implementations. Strengthened the wiring test to inject the exported calculator into a consumer module and verify configuration refresh and quote retention. Salma chose to keep the intermediate TDD work uncommitted.
+
+**Verification** · The development notes recorded two failing suites first, then 32 tests passing after implementation and 33 passing after the refactor and module wiring. The revised consumer test ran in a second passing 33-test run.
+
+**Evidence** · [Strategy note with before/after Git references](design/strategy.md), [calculator tests](../src/modules/fees-commissions/domain/fee-calculator.spec.ts) and [Nest consumer test](../src/modules/fees-commissions/fees-commissions.module.spec.ts).
 
 ## Phase 2 · Haidy
 

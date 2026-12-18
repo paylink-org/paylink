@@ -10,6 +10,8 @@ import { NotificationDeliveries1797408000000 } from '../src/database/migrations/
 
 const schema = 'notifications_' + randomUUID().replaceAll('-', '');
 const completed = {
+  businessDate: '2026-12-15',
+  providerReference: 'B1',
   eventId: randomUUID(),
   paymentReference: randomUUID(),
   phone: '010',
@@ -108,8 +110,8 @@ it('HC5: keeps the committed result intact, isolates failures, and records timed
     return false;
   });
   const events = app.get(PaymentEvents);
-  events.publishAfterCommit(Object.freeze(completed));
-  events.publishAfterCommit(completed);
+  await events.publishAfterCommit(Object.freeze(completed));
+  await events.publishAfterCommit(completed);
   await vi.waitFor(
     async () => {
       expect(
@@ -166,8 +168,8 @@ it('delivers a failure once even with concurrent replays and a new event ID', as
     .messages.subscribe((message) => received.push(message));
   try {
     const events = app.get(PaymentEvents);
-    events.publishAfterCommit(failure);
-    events.publishAfterCommit({ ...failure, eventId: randomUUID() });
+    await events.publishAfterCommit(failure);
+    await events.publishAfterCommit({ ...failure, eventId: randomUUID() });
     await vi.waitFor(async () => {
       expect(
         await notifications.statusForPayment(failure.paymentReference),

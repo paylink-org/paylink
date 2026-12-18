@@ -1,4 +1,8 @@
 import { Module } from '@nestjs/common';
+import { BullModule, getFlowProducerToken } from '@nestjs/bullmq';
+import type { FlowProducer } from 'bullmq';
+import { role } from '../../config/runtime.js';
+import { enqueueOutcome } from '../../broker/payment-jobs.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
 import { BillerGatewayFactory } from '../biller-integration/adapters/biller-gateway.factory.js';
@@ -40,8 +44,10 @@ import {
   type SupportAuthMode,
 } from './presentation/support-identity.js';
 
+const broker = role === 'api';
+const producer = 'payment-outcomes';
 @Module({
-  imports: [ConfigModule, BillerIntegrationModule],
+  imports: [ConfigModule, BillerIntegrationModule,...(broker?[BullModule.registerQueue({name:producer}),BullModule.registerFlowProducer({name:producer})]:[])],
   controllers: [PaymentsController],
   providers: [
     {

@@ -149,3 +149,9 @@ it('TopUpNet callback secret: dev default locally, real secret in production', (
     }).TOPUPNET_CALLBACK_SECRET,
   ).toBe('a-real-production-secret');
 });
+
+describe('Salma fee/runtime configuration', () => {
+  it('loads fee configuration', () => {
+    expect(validateEnvironment(valid).FEE_CONFIGURATION).toBeDefined();
+  });
+});
