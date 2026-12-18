@@ -34,14 +34,8 @@ export class BillerCatalogService {
       throw new ConflictException(`biller code ${input.code} already exists`);
     }
     const biller: Biller = { ...input, id: randomUUID(), status: 'active' };
-    await this.billers.save(biller);
-    await this.record(
-      actor,
-      'BILLER_CREATED',
-      biller.id,
-      reason,
-      undefined,
-      biller,
+    await this.applyAudited(biller, undefined, () =>
+      this.record(actor, 'BILLER_CREATED', biller.id, reason, undefined, biller),
     );
     return biller;
   }
@@ -60,8 +54,9 @@ export class BillerCatalogService {
     if (clash && clash.id !== id) {
       throw new ConflictException(`biller code ${updated.code} already exists`);
     }
-    await this.billers.save(updated);
-    await this.record(actor, 'BILLER_UPDATED', id, reason, old, updated);
+    await this.applyAudited(updated, old, () =>
+      this.record(actor, 'BILLER_UPDATED', id, reason, old, updated),
+    );
     return updated;
   }
 
@@ -101,8 +96,9 @@ export class BillerCatalogService {
     this.requireCatalogWriter(actor);
     const old = await this.get(id);
     const updated: Biller = { ...old, status };
-    await this.billers.save(updated);
-    await this.record(actor, action, id, reason, old, updated);
+    await this.applyAudited(updated, old, () =>
+      this.record(actor, action, id, reason, old, updated),
+    );
     return updated;
   }
 
@@ -125,6 +121,39 @@ export class BillerCatalogService {
     }
     if (b.minAmountMinor <= 0n || b.minAmountMinor > b.maxAmountMinor) {
       throw new BadRequestException(AMOUNT_LIMITS_ERROR);
+    }
+  }
+
+  /**
+   * Publish a catalog change only together with its audit record. If the
+   * audit append rejects, roll the change back — delete a just-created
+   * biller, restore the previous snapshot for update/status — and rethrow,
+   * so a failed audit never leaves a published change behind.
+   */
+  private async applyAudited(
+    next: Biller,
+    previous: Biller | undefined,
+    audit: () => Promise<unknown>,
+  ): Promise<void> {
+    await this.billers.save(next);
+    let auditError: unknown;
+    try {
+      await audit();
+    } catch (error) {
+      auditError = error;
+    }
+    if (auditError !== undefined) {
+      try {
+        if (previous) await this.billers.save(previous);
+        else await this.billers.delete(next.id);
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [auditError, rollbackError],
+          'audit append failed and catalog rollback also failed',
+          { cause: rollbackError },
+        );
+      }
+      throw auditError;
     }
   }
 

@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type {
+  AuditLog,
+  AuditRecord,
+  NewAuditRecord,
+} from '../audit/domain/audit-log.js';
 import { InMemoryAuditLog } from '../audit/in-memory-audit-log.js';
 import { BillerCatalogService } from './biller-catalog.service.js';
 import type { Actor, NewBiller } from './domain/biller.js';
@@ -15,6 +20,19 @@ const input: NewBiller = {
   minAmountMinor: 500n,
   maxAmountMinor: 1_000_000n,
 };
+
+/** Audit log that can be switched to reject every append. */
+class ToggleAuditLog implements AuditLog {
+  failing = false;
+  private readonly inner = new InMemoryAuditLog();
+  append(record: NewAuditRecord): Promise<AuditRecord> {
+    if (this.failing) return Promise.reject(new Error('audit insert failed'));
+    return this.inner.append(record);
+  }
+  list() {
+    return this.inner.list();
+  }
+}
 
 function setup() {
   const audit = new InMemoryAuditLog();
@@ -110,5 +128,60 @@ describe('BillerCatalogService', () => {
   it('unknown biller is not found', async () => {
     const { service } = setup();
     await expect(service.assertPayable('nope')).rejects.toThrow(/not found/);
+  });
+  it('failed audit on create leaves the catalog unchanged', async () => {
+    const audit = new ToggleAuditLog();
+    audit.failing = true;
+    const service = new BillerCatalogService(
+      new InMemoryBillerRepository(),
+      audit,
+    );
+    await expect(service.create(admin, input)).rejects.toThrow(
+      /audit insert failed/,
+    );
+    expect(await service.listActive()).toEqual([]);
+    expect(await service.listAll(admin)).toEqual([]);
+    // Code is free again: the rolled-back create left nothing behind.
+    audit.failing = false;
+    await expect(service.create(admin, input)).resolves.toMatchObject({
+      code: 'ELECTRO',
+      status: 'active',
+    });
+  });
+
+  it('failed audit on update restores the previous biller', async () => {
+    const audit = new ToggleAuditLog();
+    const service = new BillerCatalogService(
+      new InMemoryBillerRepository(),
+      audit,
+    );
+    const b = await service.create(admin, input);
+    audit.failing = true;
+    await expect(
+      service.update(admin, b.id, { name: 'Renamed', maxAmountMinor: 5_000_000n }),
+    ).rejects.toThrow(/audit insert failed/);
+    expect(await service.listAll(admin)).toEqual([b]);
+  });
+
+  it('failed audit on disable/enable leaves the status unchanged', async () => {
+    const audit = new ToggleAuditLog();
+    const service = new BillerCatalogService(
+      new InMemoryBillerRepository(),
+      audit,
+    );
+    const b = await service.create(admin, input);
+    audit.failing = true;
+    await expect(service.disable(admin, b.id)).rejects.toThrow(
+      /audit insert failed/,
+    );
+    expect(await service.listActive()).toEqual([b]);
+    audit.failing = false;
+    await service.disable(admin, b.id);
+    audit.failing = true;
+    await expect(service.enable(admin, b.id)).rejects.toThrow(
+      /audit insert failed/,
+    );
+    expect(await service.listActive()).toEqual([]);
+    await expect(service.assertPayable(b.id)).rejects.toThrow(/disabled/);
   });
 });

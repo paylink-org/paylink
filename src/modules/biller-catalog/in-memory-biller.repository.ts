@@ -8,6 +8,11 @@ export class InMemoryBillerRepository implements BillerRepository {
     return Promise.resolve();
   }
 
+  delete(id: string): Promise<void> {
+    this.billers.delete(id);
+    return Promise.resolve();
+  }
+
   findById(id: string): Promise<Biller | undefined> {
     const found = this.billers.get(id);
     return Promise.resolve(found && { ...found });
