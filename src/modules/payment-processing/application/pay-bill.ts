@@ -401,7 +401,7 @@ export class PayBillService {
               pushTarget: customer.pushTarget,
               email: customer.email,
               state: PaymentState.Completed,
-              biller: payment.billerCode,
+              biller: payment.billerCode,            businessDate: payment.createdAt.toISOString().slice(0, 10),            providerReference: payment.billerReference,
               amountMinor: payment.amountMinor,
               feeMinor: payment.feeMinor,
             };
@@ -458,7 +458,7 @@ export class PayBillService {
               phone: customer.phone,
               pushTarget: customer.pushTarget,
               email: customer.email,
-              state: PaymentState.Failed,
+              biller: payment.billerCode, businessDate: payment.createdAt.toISOString().slice(0, 10), providerReference: payment.billerReference, amountMinor: payment.amountMinor, state: PaymentState.Failed,
               reason: result.reason,
             };
           }
