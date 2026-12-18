@@ -17,6 +17,8 @@ import { FeeCalculator } from '../../fees-commissions/domain/fee-calculator.js';
 import { PostgresWalletStore } from '../adapters/postgres-wallet-store.js';
 import { isUuid } from '../domain/account.js';
 import type {
+  CapturedPayment,
+  CompletedRefundPosting,
   CreditRequest,
   CreditResult,
   FinalizeRequest,
@@ -615,6 +617,207 @@ export class WalletService {
     });
   }
 
+  /**
+   * Build the inverse of the actual capture postings. Both the captured hold
+   * and the immutable ledger must agree with the payment's original quote.
+   */
+  private async completedRefundPlan(
+    tx: EntityManager,
+    payment: CapturedPayment,
+  ) {
+    const reference = referenceOf(payment.paymentReference);
+    const { hold, customer, agent } = await this.lockHold(
+      tx,
+      reference,
+      true,
+    ).catch((error: unknown) => {
+      if (error instanceof NotFoundException)
+        throw new ConflictException('Completed payment has no captured hold');
+      throw error;
+    });
+    if (
+      hold.status !== 'Captured' ||
+      hold.customerId !== payment.customerId ||
+      hold.agentId !== payment.agentId ||
+      hold.amountMinor !== payment.amountMinor ||
+      hold.feeMinor !== payment.feeMinor ||
+      hold.totalMinor !== payment.totalMinor
+    ) {
+      throw new ConflictException(
+        'Completed payment has no matching captured hold',
+      );
+    }
+
+    const originals = await this.store.captureEntries(tx, reference);
+    const entries: (LedgerPosting & { compensatesEntryId: string })[] = [];
+    const reverse = (
+      ledgerAccountId: string,
+      bucket: LedgerBucket,
+      direction: LedgerDirection,
+      kind: LedgerKind,
+      amountMinor: bigint,
+      reversalKind: LedgerKind,
+    ) => {
+      const index = originals.findIndex(
+        (entry) =>
+          entry.ledgerAccountId === ledgerAccountId &&
+          entry.bucket === bucket &&
+          entry.direction === direction &&
+          entry.kind === kind &&
+          entry.amountMinor === amountMinor,
+      );
+      if (index === -1)
+        throw new ConflictException('Captured payment ledger is incomplete');
+      const [original] = originals.splice(index, 1);
+      entries.push({
+        ...posting(
+          ledgerAccountId,
+          'Available',
+          direction === 'Debit' ? 'Credit' : 'Debit',
+          reversalKind,
+          amountMinor,
+        ),
+        compensatesEntryId: original.id,
+      });
+    };
+
+    reverse(
+      customer.ledgerAccountId,
+      'Held',
+      'Debit',
+      'BillCharge',
+      hold.amountMinor,
+      'CompletedRefundBill',
+    );
+    let commissionMinor = 0n;
+    if (hold.feeMinor > 0n) {
+      const income = await this.store.feeIncomeAccount(tx);
+      reverse(
+        customer.ledgerAccountId,
+        'Held',
+        'Debit',
+        'ServiceFee',
+        hold.feeMinor,
+        'CompletedRefundFee',
+      );
+      reverse(
+        income,
+        'Available',
+        'Credit',
+        'ServiceFee',
+        hold.feeMinor,
+        'CompletedRefundFee',
+      );
+      if (agent) {
+        commissionMinor =
+          originals.find(
+            (entry) =>
+              entry.ledgerAccountId === agent.ledgerAccountId &&
+              entry.bucket === 'Available' &&
+              entry.direction === 'Credit' &&
+              entry.kind === 'AgentCommission',
+          )?.amountMinor ?? 0n;
+        if (commissionMinor > hold.feeMinor)
+          throw new ConflictException(
+            'Captured commission exceeds the original fee',
+          );
+        if (commissionMinor > 0n) {
+          reverse(
+            agent.ledgerAccountId,
+            'Available',
+            'Credit',
+            'AgentCommission',
+            commissionMinor,
+            'CommissionReversal',
+          );
+          reverse(
+            income,
+            'Available',
+            'Debit',
+            'AgentCommission',
+            commissionMinor,
+            'CommissionReversal',
+          );
+        }
+      }
+    }
+    if (originals.length !== 0)
+      throw new ConflictException(
+        'Captured payment ledger contains unexpected postings',
+      );
+
+    for (const entry of entries) {
+      if (await this.store.compensationExists(tx, entry.compensatesEntryId))
+        throw new ConflictException(
+          'Captured payment has already been compensated',
+        );
+    }
+    return { entries, commissionMinor, agent };
+  }
+
+  /** Returns the commission actually credited, independently of current fee rules. */
+  async inspectCompletedRefund(
+    payment: CapturedPayment,
+    tx: EntityManager,
+  ): Promise<bigint> {
+    if (!tx.queryRunner?.isTransactionActive)
+      throw new Error('An active refund transaction is required');
+    return this.transact(tx, async (manager) => {
+      const { commissionMinor } = await this.completedRefundPlan(
+        manager,
+        payment,
+      );
+      return commissionMinor;
+    });
+  }
+
+  /** All approval postings share the refund decision's active transaction. */
+  async postCompletedRefund(
+    request: CompletedRefundPosting,
+    tx: EntityManager,
+  ): Promise<void> {
+    if (!tx.queryRunner?.isTransactionActive)
+      throw new Error('An active refund transaction is required');
+    return this.transact(tx, async (manager) => {
+      const actor = await this.accounts.requireActor(request.actorId, manager);
+      requirePermission(actor, 'refund.decide');
+      const plan = await this.completedRefundPlan(manager, request);
+      if (plan.commissionMinor !== request.commissionMinor)
+        throw new ConflictException(
+          'Captured commission no longer matches the refund',
+        );
+      if (plan.agent && plan.commissionMinor > 0n) {
+        const balance = await this.store.balance(
+          manager,
+          plan.agent.ledgerAccountId,
+        );
+        if (balance.availableMinor < plan.commissionMinor)
+          throw new ConflictException(
+            'Agent balance cannot cover commission reversal',
+          );
+      }
+      await this.post(
+        manager,
+        {
+          actorId: actor.id,
+          action: 'RefundApproved',
+          reason: request.reason,
+          entityType: 'refund',
+          entityId: request.refundId,
+          reference: `refund:${request.refundId}`,
+          amountMinor: request.totalMinor,
+          oldValue: { status: 'Pending' },
+          newValue: {
+            status: 'Approved',
+            paymentReference: request.paymentReference,
+            commissionReversedMinor: plan.commissionMinor,
+          },
+        },
+        plan.entries,
+      );
+    });
+  }
+
   /** Correct an available-bucket wallet posting with a separate full inverse posting. */
   async compensateEntry(
     request: {
@@ -643,7 +846,14 @@ export class WalletService {
       if (
         !wallet ||
         entry.bucket !== 'Available' ||
-        ['Hold', 'Release', 'AgentCommission'].includes(entry.kind)
+        [
+          'Hold',
+          'Release',
+          'AgentCommission',
+          'CompletedRefundBill',
+          'CompletedRefundFee',
+          'CommissionReversal',
+        ].includes(entry.kind)
       ) {
         throw new ConflictException(
           'Payment postings must be corrected through their payment workflow',

@@ -129,6 +129,18 @@ export class PostgresWalletStore {
     return row && entryFromRow(row);
   }
 
+  async captureEntries(
+    tx: EntityManager,
+    paymentReference: string,
+  ): Promise<LedgerEntry[]> {
+    const rows = await tx.query<EntryRow[]>(
+      `${entrySelect} WHERE e.reference=$1 AND a.action='Finalize'
+        AND a.entity_type='payment' AND a.entity_id=$1`,
+      [paymentReference],
+    );
+    return rows.map(entryFromRow);
+  }
+
   async creditOperation(
     tx: EntityManager,
     reference: string,

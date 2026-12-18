@@ -21,6 +21,7 @@ import { HealthModule } from './health/health.module.js';
 import { AccountsWalletModule } from './modules/accounts-wallet/accounts-wallet.module.js';
 import { BillerCatalogModule } from './modules/biller-catalog/biller-catalog.module.js';
 import { PaymentProcessingModule } from './modules/payment-processing/payment-processing.module.js';
+import { CompletedRefundsModule } from './modules/payment-processing/refunds/completed-refunds.module.js';
 import { BillerIntegrationModule } from './modules/biller-integration/biller-integration.module.js';
 import { FeesCommissionsModule } from './modules/fees-commissions/fees-commissions.module.js';
 import { FraudChecksModule } from './modules/fraud-checks/fraud-checks.module.js';
@@ -34,6 +35,7 @@ const core = [
   AccountsWalletModule,
   BillerCatalogModule,
   PaymentProcessingModule,
+  CompletedRefundsModule,
   BillerIntegrationModule,
   FeesCommissionsModule,
   FraudChecksModule,
