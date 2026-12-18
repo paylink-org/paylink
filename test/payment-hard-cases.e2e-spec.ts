@@ -7,6 +7,15 @@ import { Notifications } from '../src/modules/notifications/application/notifica
 import { PaymentState } from '../src/modules/payment-processing/domain/payment-state.js';
 import { PaymentEvents } from '../src/modules/payment-processing/payment-events.js';
 import { Reconciliation } from '../src/modules/reconciliation/application/reconciliation.js';
+import { AUDIT_PORT, CUSTOMER_DIRECTORY_PORT, WALLET_PORT } from '../src/modules/payment-processing/application/payment-ports.js';
+
+const wallet = {
+  hold: vi.fn(async () => undefined),
+  captureHold: vi.fn(async () => undefined),
+  releaseHold: vi.fn(async () => undefined),
+  creditCommission: vi.fn(async () => undefined),
+  balances: vi.fn(async () => ({ availableMinor: 0n, heldMinor: 0n })),
+};
 
 const interval = 50;
 let app: TestingModule;
@@ -15,7 +24,19 @@ let reconciliation: Reconciliation;
 
 beforeAll(async () => {
   vi.stubEnv('NOTIFICATION_RETRY_INTERVAL_MS', String(interval));
-  const fixture = await startPaymentTestApp();
+  const fixture = await startPaymentTestApp({
+    configure: (builder) =>
+      builder
+        .overrideProvider(WALLET_PORT).useValue(wallet)
+        .overrideProvider(AUDIT_PORT).useValue({ record: async () => undefined })
+        .overrideProvider(CUSTOMER_DIRECTORY_PORT).useValue({
+          getCustomer: async (customerId: string) => ({
+            customerId, verificationLevel: 'Basic', phone: '010',
+            pushTarget: 'push', blocked: false,
+          }),
+          setBlocked: async () => null,
+        }),
+  });
   app = fixture.app;
   db = fixture.db;
   reconciliation = app.get(Reconciliation);
@@ -38,16 +59,14 @@ async function scenario(
   };
   await db.query(
     `
- INSERT INTO simulated_settlement_payments
- (payment_reference, biller_code, business_date, provider_reference, amount, state)
- VALUES ($1,$2,$3,$4,25.00,$5)`,
-    [
-      paymentReference,
-      scope.billerCode,
-      scope.businessDate,
-      providerReference,
-      state,
-    ],
+ INSERT INTO payments(reference,customer_id,biller_code,biller_reference,
+   amount_minor,fee_minor,total_minor,state,created_at)
+ VALUES ($1,'cust-1',$2,$3,2500,100,2600,$4,'2026-12-15T12:00:00Z');
+ INSERT INTO payment_transitions(reference,from_state,to_state,cause,occurred_at) VALUES
+ ($1,'Initiated','FundsHeld','hold',now()),
+ ($1,'FundsHeld','SentToBiller','sent',now()),
+ ($1,'SentToBiller',$4,'seed',now())`,
+    [paymentReference, scope.billerCode, providerReference, state],
   );
   const file = JSON.stringify({
     ...scope,
@@ -59,7 +78,10 @@ async function scenario(
     const [payment] = await db.query<
       { state: PaymentState; transitions: PaymentState[] }[]
     >(
-      'SELECT state, transitions FROM simulated_settlement_payments WHERE payment_reference=$1',
+      `SELECT p.state, COALESCE(array_agg(t.to_state ORDER BY t.id)
+         FILTER (WHERE t.cause IN ('settlement reconciliation','hold released')), '{}') AS transitions
+       FROM payments p LEFT JOIN payment_transitions t ON t.reference=p.reference
+       WHERE p.reference=$1 GROUP BY p.state`,
       [paymentReference],
     );
     return payment;
@@ -80,7 +102,7 @@ it('HC5: an SMS outage exhausts four attempts without reversing a committed paym
   await reconciliation.importFile(file);
   const committed = await readPayment();
   expect(committed).toEqual({ state: 'Completed', transitions: ['Completed'] });
-  // The simulator persists the transition but has no event publisher yet.
+  expect(wallet.captureHold).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ paymentReference }));
   await app.get(PaymentEvents).publishAfterCommit({
     state: PaymentState.Completed,
     eventId: randomUUID(),

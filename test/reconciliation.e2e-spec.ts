@@ -1,6 +1,15 @@
 import type { DataSource } from 'typeorm';
 import { startPaymentTestApp } from './payment-test-app.js';
 import { Reconciliation } from '../src/modules/reconciliation/application/reconciliation.js';
+import { AUDIT_PORT, CUSTOMER_DIRECTORY_PORT, WALLET_PORT } from '../src/modules/payment-processing/application/payment-ports.js';
+
+const wallet = {
+  hold: vi.fn(async () => undefined),
+  captureHold: vi.fn(async () => undefined),
+  releaseHold: vi.fn(async () => undefined),
+  creditCommission: vi.fn(async () => undefined),
+  balances: vi.fn(async () => ({ availableMinor: 0n, heldMinor: 0n })),
+};
 
 const scope = { billerCode: 'AquaCo', businessDate: '2026-12-15' };
 const file = (refs: string[]) =>
@@ -17,29 +26,50 @@ let db: DataSource;
 let service: Reconciliation;
 
 beforeAll(async () => {
-  const fixture = await startPaymentTestApp();
+  const fixture = await startPaymentTestApp({
+    configure: (builder) =>
+      builder
+        .overrideProvider(WALLET_PORT).useValue(wallet)
+        .overrideProvider(AUDIT_PORT).useValue({ record: async () => undefined })
+        .overrideProvider(CUSTOMER_DIRECTORY_PORT).useValue({
+          getCustomer: async (customerId: string) => ({
+            customerId, verificationLevel: 'Basic', phone: '010',
+            pushTarget: 'push', blocked: false,
+          }),
+          setBlocked: async () => null,
+        }),
+  });
   db = fixture.db;
   service = fixture.app.get(Reconciliation);
   return fixture.close;
 });
 
 beforeEach(async () => {
+  wallet.captureHold.mockClear();
+  wallet.releaseHold.mockClear();
   await db.query(`
- TRUNCATE settlement_reports,simulated_settlement_payments;
- INSERT INTO simulated_settlement_payments(payment_reference,biller_code,business_date,provider_reference,amount,state) VALUES
- ('P1','AquaCo','2026-12-15','A',25.00,'Unknown'),
- ('P2','AquaCo','2026-12-15','B',25.00,'Unknown'),
- ('P3','AquaCo','2026-12-15','C',25.00,'Failed'),
- ('P4','AquaCo','2026-12-15','D',25.00,'Completed'),
- ('P5','AquaCo','2026-12-15','E',25.01,'Unknown'),
- ('P6','ElectroCo','2026-12-15','A',25.00,'Unknown'),
- ('P7','AquaCo','2026-12-16','A',25.00,'Unknown');
+ TRUNCATE settlement_reports,payment_transitions,payment_rejected_attempts,payments;
+ INSERT INTO payments(reference,customer_id,biller_code,biller_reference,amount_minor,fee_minor,total_minor,state,created_at) VALUES
+ ('P1','cust-1','AquaCo','A',2500,100,2600,'Unknown','2026-12-15T12:00:00Z'),
+ ('P2','cust-1','AquaCo','B',2500,100,2600,'Unknown','2026-12-15T12:00:00Z'),
+ ('P3','cust-1','AquaCo','C',2500,100,2600,'Failed','2026-12-15T12:00:00Z'),
+ ('P4','cust-1','AquaCo','D',2500,100,2600,'Completed','2026-12-15T12:00:00Z'),
+ ('P5','cust-1','AquaCo','E',2501,100,2601,'Unknown','2026-12-15T12:00:00Z'),
+ ('P6','cust-1','ElectroCo','A',2500,100,2600,'Unknown','2026-12-15T12:00:00Z'),
+ ('P7','cust-1','AquaCo','A',2500,100,2600,'Unknown','2026-12-16T12:00:00Z');
+ INSERT INTO payment_transitions(reference,from_state,to_state,cause,occurred_at)
+ SELECT reference,'Initiated','FundsHeld','hold',created_at FROM payments
+ UNION ALL SELECT reference,'FundsHeld','SentToBiller','sent',created_at FROM payments
+ UNION ALL SELECT reference,'SentToBiller',state,'seed',created_at FROM payments;
  `);
 });
 
 function states() {
   return db.query<{ state: string; transitions: string[] }[]>(
-    'SELECT state,transitions FROM simulated_settlement_payments ORDER BY payment_reference',
+    `SELECT p.state, COALESCE(array_agg(t.to_state ORDER BY t.id)
+       FILTER (WHERE t.cause IN ('settlement reconciliation','hold released')), '{}') AS transitions
+     FROM payments p LEFT JOIN payment_transitions t ON t.reference=p.reference
+     GROUP BY p.reference,p.state ORDER BY p.reference`,
   );
 }
 
@@ -71,6 +101,10 @@ it('HC7: persists support differences and resolves only covered Unknown payments
     { state: 'Completed', transitions: [] },
     ...Array(3).fill({ state: 'Unknown', transitions: [] }),
   ]);
+  expect(wallet.captureHold).toHaveBeenCalledTimes(1);
+  expect((wallet.captureHold.mock.calls[0] as unknown[])[1]).toMatchObject({ paymentReference: 'P1' });
+  expect(wallet.releaseHold).toHaveBeenCalledTimes(1);
+  expect((wallet.releaseHold.mock.calls[0] as unknown[])[1]).toMatchObject({ paymentReference: 'P2' });
   const prior = await states();
   await expect(service.importFile(file(['A']))).rejects.toThrow('Conflicting');
   expect(await states()).toEqual(prior);

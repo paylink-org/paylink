@@ -69,6 +69,11 @@ afterAll(() => {
 
 it('queues both outcomes while Notifications is down, then drains without duplicate delivery', async () => {
   compose(['stop', 'notifications']);
+  // Real payments already persisted by orchestration before outcome events.
+  query(`INSERT INTO payments(reference,customer_id,biller_code,biller_reference,amount_minor,fee_minor,total_minor,state,created_at) VALUES
+    ('p1','cust-1','AquaCo','B1',900719925474099301,50,900719925474099351,'Completed','2026-12-15T12:00:00Z'),
+    ('p2','cust-1','AquaCo','B2',900719925474099301,50,900719925474099351,'Failed','2026-12-15T12:00:00Z')
+    ON CONFLICT (reference) DO NOTHING`);
   publish(payment);
   publish(payment);
   publish({
@@ -82,7 +87,7 @@ it('queues both outcomes while Notifications is down, then drains without duplic
   const health = await fetch('http://127.0.0.1:' + env.PORT + '/health');
   expect(health.status).toBe(200);
   const payments =
-    "SELECT payment_reference,state,amount FROM simulated_settlement_payments WHERE payment_reference IN ('p1','p2') ORDER BY payment_reference";
+    "SELECT reference,state,trim(to_char(amount_minor::numeric/100,'FM999999999999999990.00')) FROM payments WHERE reference IN ('p1','p2') ORDER BY reference";
   const expected =
     'p1|Completed|9007199254740993.01\np2|Failed|9007199254740993.01';
   await vi.waitFor(() => expect(query(payments)).toBe(expected), eventually);
@@ -148,6 +153,9 @@ it('queues both outcomes while Notifications is down, then drains without duplic
 
 it('delivers notifications during a reconciliation outage and replays pending work on restart', async () => {
   compose(['stop', 'reconciliation']);
+  query(`INSERT INTO payments(reference,customer_id,biller_code,biller_reference,amount_minor,fee_minor,total_minor,state,created_at) VALUES
+    ('p3','cust-1','AquaCo','B3',900719925474099301,50,900719925474099351,'Completed','2026-12-16T12:00:00Z')
+    ON CONFLICT (reference) DO NOTHING`);
   publish({
     ...payment,
     eventId: 'e3',
@@ -166,15 +174,15 @@ it('delivers notifications during a reconciliation outage and replays pending wo
   );
   expect(
     query(
-      "SELECT count(*) FROM simulated_settlement_payments WHERE payment_reference='p3'",
+      "SELECT count(*) FROM payments WHERE reference='p3'",
     ),
-  ).toBe('0');
+  ).toBe('1');
   compose(['start', 'reconciliation']);
   await vi.waitFor(
     () =>
       expect(
         query(
-          "SELECT state FROM simulated_settlement_payments WHERE payment_reference='p3'",
+          "SELECT state FROM payments WHERE reference='p3'",
         ),
       ).toBe('Completed'),
     eventually,
