@@ -1,4 +1,5 @@
 import { PayBillError } from '../application/payment-ports.js';
+import { bearerToken, type TokenVerifier } from '../../../common/actor-identity.js';
 
 /**
  * Verified support identity (FR-20/FR-21).
@@ -21,14 +22,25 @@ export interface SupportIdentity {
   authenticate(headers: {
     role: string | undefined;
     actorId: string | undefined;
-  }): string;
+    authorization?: string | undefined;
+  }): Promise<string>;
 }
 
 export const SUPPORT_IDENTITY = Symbol('SUPPORT_IDENTITY');
 
 /** Default: no verified identity binding exists, so deny everything. */
+export class VerifiedSupportIdentity implements SupportIdentity {
+  constructor(private readonly accounts: TokenVerifier) {}
+  async authenticate(headers:{authorization?:string; role?:string; actorId?:string}): Promise<string> {
+    const token=bearerToken(headers.authorization);
+    if(!token) throw new PayBillError('Bearer token required',401,'UNAUTHORIZED');
+    const actor=await this.accounts.authenticate(token).catch(()=>{throw new PayBillError('Invalid token',401,'UNAUTHORIZED')});
+    if(actor.role!=='support' && actor.role!=='admin') throw new PayBillError('Support role required',403,'SUPPORT_ROLE_REQUIRED');
+    return actor.id;
+  }
+}
 export class DisabledSupportIdentity implements SupportIdentity {
-  authenticate(): string {
+  async authenticate(): Promise<string> {
     throw new PayBillError(
       'Support routes are disabled until a verified identity provider is bound',
       403,
@@ -42,10 +54,10 @@ export class DisabledSupportIdentity implements SupportIdentity {
  * selectable in production (see SUPPORT_AUTH_MODE validation).
  */
 export class HeaderSupportIdentity implements SupportIdentity {
-  authenticate(headers: {
+  async authenticate(headers: {
     role: string | undefined;
     actorId: string | undefined;
-  }): string {
+  }): Promise<string> {
     if (headers.role !== 'support') {
       throw new PayBillError(
         'Support role required',
@@ -64,12 +76,14 @@ export class HeaderSupportIdentity implements SupportIdentity {
   }
 }
 
-export type SupportAuthMode = 'disabled' | 'header';
+export type SupportAuthMode = 'verified' | 'disabled' | 'header';
 
 export function createSupportIdentity(
   mode: SupportAuthMode,
   nodeEnv: string,
+  accounts?: TokenVerifier,
 ): SupportIdentity {
+  if (mode === 'verified' && accounts) return new VerifiedSupportIdentity(accounts);
   if (mode === 'header' && nodeEnv !== 'production') {
     return new HeaderSupportIdentity();
   }

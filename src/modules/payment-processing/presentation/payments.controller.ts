@@ -36,6 +36,7 @@ import {
   type PaymentResponse,
 } from '../domain/payment-record.js';
 import { PaymentState } from '../domain/payment-state.js';
+import { CUSTOMER_IDENTITY, HeaderCustomerIdentity, type CustomerIdentity } from './customer-identity.js';
 import {
   DisabledSupportIdentity,
   SUPPORT_IDENTITY,
@@ -68,7 +69,7 @@ const reasonBodySchema = {
 const customerHeader = {
   name: 'x-customer-id',
   required: true,
-  description: 'Customer identity (placeholder until the auth module lands)',
+  description: 'Dev/test only; production uses Bearer token',
 };
 const supportHeaders = [
   { name: 'x-role', required: true, description: 'Must be a support role' },
@@ -108,6 +109,7 @@ export class PaymentsController {
     private readonly supportIdentity: SupportIdentity = new DisabledSupportIdentity(),
     @Inject(TOPUPNET_CALLBACK_SECRET)
     private readonly topUpNetCallbackSecret: string = '',
+    @Inject(CUSTOMER_IDENTITY) private readonly customerIdentity: CustomerIdentity = new HeaderCustomerIdentity(),
   ) {}
 
   @Post('payments/inquiry')
@@ -149,15 +151,10 @@ export class PaymentsController {
     @Headers('x-customer-id') customerId: string | undefined,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Res() res: Response,
+    @Headers('authorization') authorization?: string,
   ): Promise<void> {
     try {
-      if (!customerId?.trim()) {
-        throw new PayBillError(
-          'An x-customer-id header is required',
-          400,
-          'CUSTOMER_REQUIRED',
-        );
-      }
+      customerId = await this.customerIdentity.resolve({ authorization, customerId });
       const result = await this.payBill.pay({
         ...parseInquiryBody(body),
         customerId,
@@ -183,15 +180,10 @@ export class PaymentsController {
     @Param('reference') reference: string,
     @Headers('x-customer-id') customerId: string | undefined,
     @Res() res: Response,
+    @Headers('authorization') authorization?: string,
   ): Promise<void> {
     try {
-      if (!customerId?.trim()) {
-        throw new PayBillError(
-          'An x-customer-id header is required',
-          400,
-          'CUSTOMER_REQUIRED',
-        );
-      }
+      customerId = await this.customerIdentity.resolve({ authorization, customerId });
       const result = await this.payBill.getPayment(customerId, reference);
       res.status(200).json(result);
     } catch (error) {
@@ -214,9 +206,10 @@ export class PaymentsController {
     @Headers('x-role') role: string | undefined,
     @Headers('x-actor-id') actorId: string | undefined,
     @Res() res: Response,
+    @Headers('authorization') authorization?: string,
   ): Promise<void> {
     try {
-      this.supportIdentity.authenticate({ role, actorId });
+      await this.supportIdentity.authenticate({ role, actorId, authorization });
       const result = await this.support.searchPayment(reference);
       res.status(200).json(result);
     } catch (error) {
@@ -240,9 +233,10 @@ export class PaymentsController {
     @Headers('x-role') role: string | undefined,
     @Headers('x-actor-id') actorId: string | undefined,
     @Res() res: Response,
+    @Headers('authorization') authorization?: string,
   ): Promise<void> {
     try {
-      const actor = this.supportIdentity.authenticate({ role, actorId });
+      const actor = await this.supportIdentity.authenticate({ role, actorId, authorization });
       const result = await this.support.setAccountBlocked({
         actorId: actor,
         accountId,
@@ -271,9 +265,10 @@ export class PaymentsController {
     @Headers('x-role') role: string | undefined,
     @Headers('x-actor-id') actorId: string | undefined,
     @Res() res: Response,
+    @Headers('authorization') authorization?: string,
   ): Promise<void> {
     try {
-      const actor = this.supportIdentity.authenticate({ role, actorId });
+      const actor = await this.supportIdentity.authenticate({ role, actorId, authorization });
       const result = await this.support.setAccountBlocked({
         actorId: actor,
         accountId,

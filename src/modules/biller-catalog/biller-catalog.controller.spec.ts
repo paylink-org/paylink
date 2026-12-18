@@ -98,6 +98,6 @@ describe('catalog identity seam', () => {
       validateEnvironment({ ...base, CATALOG_AUTH_MODE: 'header' })
         .CATALOG_AUTH_MODE,
     ).toBe('header');
-    expect(validateEnvironment(base).CATALOG_AUTH_MODE).toBe('disabled');
+    expect(validateEnvironment(base).CATALOG_AUTH_MODE).toBe('verified');
   });
 });

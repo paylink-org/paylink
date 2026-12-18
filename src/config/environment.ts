@@ -55,9 +55,9 @@ export function validateEnvironment(input: Record<string, unknown>) {
     throw new Error('ELECTROCO_API_VERSION must be v1 or v2');
   }
 
-  const supportAuthMode = text('SUPPORT_AUTH_MODE', 'disabled');
-  if (!['disabled', 'header'].includes(supportAuthMode)) {
-    throw new Error('SUPPORT_AUTH_MODE must be disabled or header');
+  const supportAuthMode = text('SUPPORT_AUTH_MODE', 'verified');
+  if (!['verified','disabled', 'header'].includes(supportAuthMode)) {
+    throw new Error('SUPPORT_AUTH_MODE must be verified, disabled or header');
   }
 
   const nodeEnv = input.NODE_ENV ?? 'development';
@@ -65,9 +65,9 @@ export function validateEnvironment(input: Record<string, unknown>) {
     throw new Error('NODE_ENV must be development, test, or production');
   }
 
-  const catalogAuthMode = String(input.CATALOG_AUTH_MODE ?? 'disabled');
-  if (!['disabled', 'header'].includes(catalogAuthMode)) {
-    throw new Error('CATALOG_AUTH_MODE must be disabled or header');
+  const catalogAuthMode = String(input.CATALOG_AUTH_MODE ?? 'verified');
+  if (!['verified','disabled', 'header'].includes(catalogAuthMode)) {
+    throw new Error('CATALOG_AUTH_MODE must be verified, disabled or header');
   }
   // Catalog writes stay disabled until a verified identity provider is
   // bound. Header mode is a dev/test harness stub and must never run in
@@ -116,7 +116,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
     FEE_CONFIGURATION: loadFeeConfiguration(input),
     NOTIFICATION_RETRY_INTERVAL_MS: Number(interval),
     NODE_ENV: String(nodeEnv),
-    CATALOG_AUTH_MODE: catalogAuthMode as 'disabled' | 'header',
+    CATALOG_AUTH_MODE: catalogAuthMode as 'verified'|'disabled' | 'header',
     PORT: port('PORT', 3000),
     DB_HOST: required('DB_HOST'),
     DB_PORT: port('DB_PORT', 5432),
@@ -140,7 +140,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
       'http://localhost:3000/callbacks/topupnet',
     ),
     TOPUPNET_CALLBACK_SECRET: topUpNetCallbackSecret,
-    SUPPORT_AUTH_MODE: supportAuthMode as 'disabled' | 'header',
+    SUPPORT_AUTH_MODE: supportAuthMode as 'verified'|'disabled' | 'header',
   };
 }
 

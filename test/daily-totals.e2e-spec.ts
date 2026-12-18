@@ -20,6 +20,7 @@ import { AuditIntegrity1797548600000 } from '../src/database/migrations/17975486
 import { CompletedPaymentRefunds1797548700000 } from '../src/database/migrations/1797548700000-CompletedPaymentRefunds.js';
 import { DailyTotalsIndexes1797548800000 } from '../src/database/migrations/1797548800000-DailyTotalsIndexes.js';
 import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
+import { CatalogFraudPersistence1797549000000 } from '../src/database/migrations/1797549000000-CatalogFraudPersistence.js';
 import {
   AccountsService,
   type AccountRegistration,
@@ -235,6 +236,7 @@ beforeAll(async () => {
       new CompletedPaymentRefunds1797548700000(),
       new DailyTotalsIndexes1797548800000(),
       new WalletMoneySafety1797548900000(),
+      new CatalogFraudPersistence1797549000000(),
     ]) {
       await migration.up(runner);
     }
