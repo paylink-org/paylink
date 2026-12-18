@@ -140,19 +140,18 @@ curl http://localhost:3000/health
 
 This example uses the default `PORT=3000`; adjust it if overridden. The endpoint performs a database query with a two-second health-check timeout. It returns HTTP `200` on success and `503` when database access fails. It is a readiness check, not a process-only liveness check. If PostgreSQL is unavailable during initial startup, the application retries the connection a bounded number of times and exits unsuccessfully. Shutdown hooks close the database pool when Docker stops the API.
 
-> **Implementation status:** Database connectivity and health checks are implemented. Business entities, payment flows, and business-table migrations remain future work. Keep `.env`, real credentials and real personal data out of Git.
+> **Implementation status:** Database connectivity, health checks, simulated notifications and daily settlement reports are implemented. Payment Processing still needs to publish committed outcomes and replace the settlement simulator with wallet and ledger operations. Keep `.env`, real credentials and real personal data out of Git.
 
 ### Database migrations
 
-Schema synchronization and automatic startup migrations are disabled. No business-table migrations exist yet; add them after the ER design is approved.
+Schema synchronization and automatic startup migrations are disabled. Apply both migrations before publishing events or importing settlements. Add further business tables after ER approval.
 
 Create a migration locally after installing development dependencies:
+> **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
 
-```bash
-npm run migration:create -- src/database/migrations/InitialSchema
-```
+### Database migrations
 
-Implement the generated migration, rebuild the API image, and run it explicitly:
+Schema synchronization and automatic startup migrations are disabled. Run the notification migration before publishing events. Add further business tables after ER approval.
 
 ```bash
 docker compose up --build -d
@@ -160,6 +159,48 @@ docker compose exec api npm run migration:run
 ```
 
 `docker compose exec api npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run migration:run` with the appropriate database environment. Both the application and CLI share the connection options; migration commands load compiled files from `dist/database/`.
+
+### Payment notifications
+
+After committing a completed or failed payment, inject `PaymentEvents` and call `publishAfterCommit(outcome)` with a [PaymentOutcome](src/modules/payment-processing/payment-events.ts). Supply synthetic recipients, exact EGP minor units for completion and a customer-facing reason for failure. The in-process subscriber queues SMS, push and, when an address exists, email. The simulated provider emits each message to its local `messages` observable.
+
+PostgreSQL stores pending work and each attempt. SMS and email get three retries after failure. Set `NOTIFICATION_RETRY_INTERVAL_MS` to a positive integer to change the default 60,000 ms delay. Push gets one attempt. The worker resumes pending deliveries on startup. An outage before the subscriber saves an event requires replay from Payment Processing. The payment reference can gain its foreign key when the payments table exists.
+
+Support operators with local database access can check delivery status and attempt counts by reference. Replace `PAY-1` with the payment reference.
+
+```bash
+docker compose exec api npm run notifications:status -- PAY-1
+```
+
+The support module can call `Notifications.statusForPayment(reference)` after checking permissions. It returns only channel, status and attempt count.
+
+### Daily reconciliation (US-34)
+
+The nightly job accepts one complete UTF-8 JSON file per biller and Cairo business date. The file must list only payments the biller received. Use unique provider references and exact EGP amounts with two decimal places, excluding the service fee. The count must equal the number of rows. Save this example as `settlement.json`.
+
+```json
+{
+  "billerCode": "AquaCo",
+  "businessDate": "2026-12-15",
+  "complete": true,
+  "count": 1,
+  "payments": [{"providerReference": "AQ-1", "amount": "25.00"}]
+}
+```
+
+Run the import once the final file arrives. A scheduler can invoke the same command nightly. Support can retrieve the saved report independently with database access.
+
+```bash
+docker compose cp settlement.json api:/tmp/settlement.json
+docker compose exec api npm run reconcile -- import /tmp/settlement.json
+docker compose exec api npm run reconcile -- report AquaCo 2026-12-15
+```
+
+The report lists matches with their original state, differences for review and evidence sent to Payment Processing. Replaying a file returns the saved report. A conflicting replacement or invalid file exits with an error and leaves the database unchanged.
+
+**Only import a final file after the local records are ready.** An empty complete file is definitive negative evidence. An Unknown payment with a unique provider reference and matching amount becomes Completed. An absent reference leads to Failed then Refunded. Missing local identifiers, ambiguous references and amount discrepancies require review. Failed payments listed by a biller stay Failed.
+
+The Payment Processing simulator reads `simulated_settlement_payments` and records state transitions in the same transaction as the report. An empty simulator reports each settlement row as `NoLocalPayment`. The [PostgreSQL integration test](test/reconciliation.e2e-spec.ts) includes sample local rows. Replace the simulator with the payment use case for actual hold, ledger and audit operations.
 
 ## Repository guide
 
@@ -215,6 +256,11 @@ The ER design includes a [detailed relational model](docs/design/er-diagram.puml
 
 ## CI, tests, and releases
 
+With `DB_*` pointing to a PostgreSQL test database where the test user can create schemas, run the [HC5 and HC7 suite](test/payment-hard-cases.e2e-spec.ts) independently with `npm run test:e2e -- payment-hard-cases`. The full CI suite also discovers these cases.
+
+- **HC5** checks that a simulated payment stays Completed through four failed SMS attempts. The test publishes the outcome after the settlement transaction commits because the payment simulator does not yet publish events itself. Email and push succeed independently.
+- **HC7** checks the saved support report and payment history after importing and replaying a settlement that lists a Failed payment. It covers both an exact amount and a one-piaster mismatch.
+
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
 
 The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, `npm run test:ci`, `npm run migration:run`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database and check health, connection loss/recovery, and shutdown.
@@ -229,6 +275,12 @@ The GitHub Actions workflow runs dependency installation, `npm run lint:check`, 
 
 Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
 
+
+## Pattern-to-folder table
+
+| Pattern | Problem solved | Implementation folders |
+|---|---|---|
+| [Observer](docs/design/observer.md) | Deliver committed payment outcomes to Notifications while keeping provider retries outside the payment transaction. | Publisher [`src/modules/payment-processing/`](src/modules/payment-processing/) · Subscriber [`src/modules/notifications/adapters/`](src/modules/notifications/adapters/) |
 
 ## Project documents
 

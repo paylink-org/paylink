@@ -3,17 +3,40 @@ services:
     build: .
     environment:
       PORT: ${PORT:-3000}
+      NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
+      FEE_FIXED_MINOR: ${FEE_FIXED_MINOR:-}
+      FEE_MOBILE_RATE_BPS: ${FEE_MOBILE_RATE_BPS:-}
+      FEE_MOBILE_MIN_MINOR: ${FEE_MOBILE_MIN_MINOR:-}
+      FEE_INTERNET_THRESHOLD_MINOR: ${FEE_INTERNET_THRESHOLD_MINOR:-}
+      FEE_INTERNET_LOW_MINOR: ${FEE_INTERNET_LOW_MINOR:-}
+      FEE_INTERNET_HIGH_MINOR: ${FEE_INTERNET_HIGH_MINOR:-}
+      FEE_COMMISSION_RATE_BPS: ${FEE_COMMISSION_RATE_BPS:-}
+      FEE_PROMOTION_BILLER_CODE: ${FEE_PROMOTION_BILLER_CODE:-}
+      FEE_PROMOTION_STARTS_ON: ${FEE_PROMOTION_STARTS_ON:-}
+      FEE_PROMOTION_ENDS_ON: ${FEE_PROMOTION_ENDS_ON:-}
+      FRAUD_MIN_AMOUNT_MINOR: ${FRAUD_MIN_AMOUNT_MINOR:-}
+      FRAUD_MAX_AMOUNT_MINOR: ${FRAUD_MAX_AMOUNT_MINOR:-}
+      FRAUD_DAILY_LIMIT_BASIC_MINOR: ${FRAUD_DAILY_LIMIT_BASIC_MINOR:-}
+      FRAUD_DAILY_LIMIT_VERIFIED_MINOR: ${FRAUD_DAILY_LIMIT_VERIFIED_MINOR:-}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-paylink}
       DB_USER: ${DB_USER:-paylink}
       # Local development default; optional .env values override it.
       DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
+      ELECTROCO_URL: http://mock-billers:${ELECTROCO_PORT:-4101}
+      ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+      AQUACO_URL: http://mock-billers:${AQUACO_PORT:-4102}
+      TOPUPNET_URL: http://mock-billers:${TOPUPNET_PORT:-4103}
+      TOPUPNET_CALLBACK_URL: http://api:${PORT:-3000}/callbacks/topupnet
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     depends_on:
       postgres:
         condition: service_healthy
+      mock-billers:
+        condition: service_started
     healthcheck:
       test:
         - CMD
@@ -26,6 +49,19 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 5
+
+  mock-billers:
+    build: .
+    command: ["node", "dist/mock-billers/main.js"]
+    environment:
+      ELECTROCO_PORT: ${ELECTROCO_PORT:-4101}
+      AQUACO_PORT: ${AQUACO_PORT:-4102}
+      TOPUPNET_PORT: ${TOPUPNET_PORT:-4103}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+    ports:
+      - "127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}"
+      - "127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}"
+      - "127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}"
 
   postgres:
     image: postgres:17-bookworm

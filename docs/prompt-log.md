@@ -182,3 +182,71 @@ The build passed, although npm warned that some existing development dependencie
 **Verification:** Both diagrams rendered locally with PlantUML 1.2025.10 and were visually inspected; the overview's note suppression and relationship routing were corrected after the first render. A structural check confirmed all 17 persistent classes, 18 original associations with unchanged cardinalities, three documented added associations, 22 FK column types/targets, and the eight payment states/nine transitions. Local documentation links were checked. No application code, database tables or migrations changed; runtime payment guarantees were not tested.
 
 **Review status:** Generated for the requested design task; no subsequent team sign-off is claimed.
+
+## Phase 2 · Sharaf
+
+### S-01 · Payment notifications
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Read the Sharaf handoff and implement the first task. Follow the repository instructions, use clean architecture and cover the scenarios with tests.
+
+**Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
+
+**Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
+
+### S-02 · Daily settlement reconciliation
+## Phase 2 · Sharaf
+
+### S-01 · Payment notifications
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Implement reconciliation from the handoff using clean architecture and cover the settlement scenarios with tests.
+
+**Answer summary** · Validate complete settlement files, compare exact amounts and provider references, and persist the daily report. Pass definitive evidence to Payment Processing. Cover contradictory, missing, malformed and replayed settlements.
+
+**Verdict** · Moved resolution decisions out of the PostgreSQL adapter so the application controls the workflow. PostgreSQL tests verified rollback and concurrent replay. Payment transitions use a simulator until wallet and ledger operations are available.
+
+### S-04 · HC5 and HC7 integration tests
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 integration testing  
+> Read the Sharaf handoff and implement the first task. Follow the repository instructions, use clean architecture and cover the scenarios with tests.
+
+**Answer summary** · Added a committed payment event, simulated delivery channels, a PostgreSQL retry queue with attempt history and a support lookup. Tests exercise US-29 and US-30 from the event boundary.
+
+**Verdict** · Corrected test teardown after the worker queried a dropped table. The test now closes the Nest application before reverting its migration. Full payment transaction verification depends on the payment implementation.
+
+### S-03 · Observer for payment notifications
+
+**Date** 16 December 2026  
+**Author and stage** Codex for Sharaf, Phase 2 implementation and testing  
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Implement the HC5 and HC7 hard cases from the handoff, follow the repository conventions and cover the relevant scenarios.
+
+**Answer summary** · Checked persisted payment state during an SMS outage and verified the support report for a Failed payment after settlement replay. Tested both matching and conflicting amounts.
+
+**Verdict** · Strengthened HC5 because checking a frozen event alone could miss a database reversal. The test now reads the simulated payment at each SMS attempt and after exhaustion. It supplies the event after commit until Payment Processing publishes it.
+
+**Evidence** · [PostgreSQL hard-case tests](../test/payment-hard-cases.e2e-spec.ts).
+> Read the Sharaf handoff and implement task #38. Follow the repository instructions, apply clean architecture and clean code, and test all scenarios.
+
+**Answer summary** · Moved the existing RxJS subscription into a dedicated NestJS observer, published immutable payment snapshots and added six tests for subscriber independence, error recovery and shutdown.
+
+**Verdict** · Kept the existing publisher and corrected the failed-payment integration test. It previously called the notification service directly, so it could pass with a broken subscription. The revised test publishes the failure and verifies that replay produces only one delivery per channel.
+
+**Verification** · All 31 unit tests and 6 PostgreSQL integration tests passed. The publisher and observer reached 100% line and branch coverage. Payment transaction verification remains pending.
+
+**Evidence** · [Observer design and critique](design/observer.md), [observer tests](../src/modules/notifications/adapters/payment-outcome.observer.spec.ts) and [PostgreSQL integration tests](../test/notifications.e2e-spec.ts).
