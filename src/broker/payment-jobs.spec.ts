@@ -1,7 +1,7 @@
 import { UnrecoverableError, type FlowProducer, type Job } from 'bullmq';
 import { Test } from '@nestjs/testing';
 import { Notifications } from '../modules/notifications/application/notifications.js';
-import { SimulatedSettlementPayments } from '../modules/payment-processing/simulated-settlement-payments.js';
+import { RealSettlementPayments } from '../modules/reconciliation/adapters/real-settlement-payments.js';
 import { NotificationWorker, ReconciliationWorker } from './payment-workers.js';
 import { PaymentEvents } from '../modules/payment-processing/payment-events.js';
 import {
@@ -106,7 +106,7 @@ it.each([NotificationWorker, ReconciliationWorker])(
         workerType,
         { provide: Notifications, useValue: { onPayment: save } },
         {
-          provide: SimulatedSettlementPayments,
+          provide: RealSettlementPayments,
           useValue: { recordOutcome: save },
         },
       ],
