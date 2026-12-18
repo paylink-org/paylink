@@ -159,17 +159,37 @@ export class PayBillService {
     return serializePayment(payment);
   }
 
-  /** Biller callback (TopUpNet): duplicate/conflicting callbacks are safe. */
+  /**
+   * Biller callback (TopUpNet): duplicate/conflicting callbacks are safe.
+   * When the callback carries a biller reference (phone/meter/bill id)
+   * and/or an amount, they must bind to the stored payment or the
+   * outcome is refused and support-flagged (no money moves).
+   */
   async handleBillerCallback(cmd: {
     reference: string;
     status: 'completed' | 'failed' | 'unknown' | 'accepted';
     reason?: string;
+    billerReference?: string;
+    amountMinor?: bigint;
   }): Promise<SettleResult> {
     const result: BillerPaymentResult =
       cmd.status === 'failed'
-        ? { status: 'failed', reason: cmd.reason ?? 'Biller refused payment' }
-        : { status: cmd.status, billerReference: cmd.reference };
-    return this.settleOutcome(cmd.reference, result, 'biller callback');
+        ? {
+            status: 'failed',
+            reason: cmd.reason ?? 'Biller refused payment',
+            amountMinor: cmd.amountMinor,
+          }
+        : {
+            status: cmd.status,
+            billerReference: cmd.billerReference ?? cmd.reference,
+            amountMinor: cmd.amountMinor,
+          };
+    return this.settleOutcome(cmd.reference, result, 'biller callback', {
+      binding: {
+        billerReference: cmd.billerReference,
+        amountMinor: cmd.amountMinor,
+      },
+    });
   }
 
   /**
@@ -181,7 +201,17 @@ export class PayBillService {
     reference: string,
     result: BillerPaymentResult,
     cause: string,
-    options: { countAsRequeryAttempt?: boolean; at?: Date } = {},
+    options: {
+      countAsRequeryAttempt?: boolean;
+      at?: Date;
+      /**
+       * Amount/biller-reference the outcome claims to settle (callback
+       * payload). When present they must equal the stored payment's, or
+       * the outcome is refused + flagged. Gateway results may also carry
+       * amountMinor, checked the same way.
+       */
+      binding?: { billerReference?: string; amountMinor?: bigint };
+    } = {},
   ): Promise<SettleResult> {
     const at = options.at ?? this.now();
     const existing = await this.deps.store.getByReference(reference);
@@ -226,6 +256,82 @@ export class PayBillService {
         duplicate,
         conflict,
       });
+
+      const requestedState =
+        result.status === 'completed'
+          ? PaymentState.Completed
+          : result.status === 'failed'
+            ? PaymentState.Failed
+            : result.status === 'unknown'
+              ? PaymentState.Unknown
+              : PaymentState.SentToBiller;
+
+      // Binding first: an outcome claiming a different amount or biller
+      // reference than the stored payment never settles it, whatever the
+      // state — refused, support-flagged, no money moves.
+      const claimedAmount = options.binding?.amountMinor ?? result.amountMinor;
+      const claimedReference = options.binding?.billerReference;
+      if (
+        (claimedAmount !== undefined &&
+          claimedAmount !== payment.amountMinor) ||
+        (claimedReference !== undefined &&
+          claimedReference !== payment.billerReference)
+      ) {
+        this.logger.warn(
+          `Refusing ${result.status} outcome for payment ${reference} via ` +
+            `${cause}: binding mismatch (claimed amount ` +
+            `${claimedAmount ?? 'n/a'} vs stored ${payment.amountMinor}, ` +
+            `claimed biller reference ${claimedReference ?? 'n/a'} vs ` +
+            `stored ${payment.billerReference}); state ${payment.state} ` +
+            `unchanged, flagged for support`,
+        );
+        lifecycle.flagConflictingOutcome(
+          requestedState,
+          `${cause}: ${result.status} outcome binding mismatch`,
+          at,
+          'binding',
+        );
+        await save();
+        return outcome(false, true);
+      }
+
+      // Terminal states are never overwritten by a later outcome
+      // (paid/unknown/accepted after Failed/Rejected/Refunded, failed/
+      // unknown after Completed): exact duplicates are no-ops, anything
+      // else is refused + support-flagged with no money movement.
+      const terminalStates: readonly PaymentState[] = [
+        PaymentState.Completed,
+        PaymentState.Failed,
+        PaymentState.Refunded,
+        PaymentState.Rejected,
+      ];
+      if (terminalStates.includes(payment.state)) {
+        const duplicate =
+          (result.status === 'completed' &&
+            payment.state === PaymentState.Completed) ||
+          (result.status === 'failed' &&
+            (payment.state === PaymentState.Failed ||
+              payment.state === PaymentState.Refunded));
+        if (duplicate) {
+          this.logger.warn(
+            `Ignoring duplicate ${result.status} outcome for payment ` +
+              `${reference} via ${cause}: already ${payment.state}`,
+          );
+          return outcome(true, false);
+        }
+        this.logger.warn(
+          `Ignoring conflicting ${result.status} outcome for payment ` +
+            `${reference} via ${cause}: terminal state ${payment.state} ` +
+            `unchanged, flagged for support`,
+        );
+        lifecycle.flagConflictingOutcome(
+          requestedState,
+          `${cause}: ${result.status} outcome after terminal ${payment.state}`,
+          at,
+        );
+        await save();
+        return outcome(false, true);
+      }
 
       switch (result.status) {
         case 'completed': {
@@ -380,6 +486,13 @@ export class PayBillService {
             }
             return outcome(true, false);
           }
+          lifecycle.flagConflictingOutcome(
+            PaymentState.Unknown,
+            `${cause}: unknown outcome in state ${payment.state}`,
+            at,
+            'conflict',
+          );
+          await save();
           return outcome(false, true);
         }
         case 'accepted': {
@@ -388,7 +501,18 @@ export class PayBillService {
             await save();
             return outcome(false, false);
           }
-          return outcome(payment.state !== PaymentState.Unknown, false);
+          if (payment.state === PaymentState.Unknown) {
+            // Re-query still pending: no state change, not a conflict.
+            return outcome(false, false);
+          }
+          lifecycle.flagConflictingOutcome(
+            PaymentState.SentToBiller,
+            `${cause}: accepted outcome in state ${payment.state}`,
+            at,
+            'conflict',
+          );
+          await save();
+          return outcome(false, true);
         }
       }
     });

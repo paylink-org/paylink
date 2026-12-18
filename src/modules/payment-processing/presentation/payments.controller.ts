@@ -23,7 +23,10 @@ import {
   PayBillError,
   PortNotConfiguredError,
 } from '../application/payment-ports.js';
-import type { PaymentResponse } from '../domain/payment-record.js';
+import {
+  decimalToMinor,
+  type PaymentResponse,
+} from '../domain/payment-record.js';
 import { PaymentState } from '../domain/payment-state.js';
 import {
   DisabledSupportIdentity,
@@ -244,10 +247,40 @@ export class PaymentsController {
           'VALIDATION',
         );
       }
+      // Binding: when the callback carries an amount and/or biller
+      // reference, they must match the stored payment (checked in
+      // settleOutcome) or the outcome is refused and flagged.
+      let amountMinor: bigint | undefined;
+      if (typeof body.amount === 'string' || typeof body.amount === 'number') {
+        amountMinor = decimalToMinor(String(body.amount));
+        if (amountMinor === undefined) {
+          throw new PayBillError(
+            'Callback amount must be an exact decimal with at most 2 decimal places',
+            400,
+            'VALIDATION',
+          );
+        }
+      } else if (
+        typeof body.amountMinor === 'number' &&
+        Number.isInteger(body.amountMinor)
+      ) {
+        amountMinor = BigInt(body.amountMinor);
+      } else if (body.amount !== undefined || body.amountMinor !== undefined) {
+        throw new PayBillError(
+          'Callback amount must be an exact decimal with at most 2 decimal places',
+          400,
+          'VALIDATION',
+        );
+      }
       const settled = await this.payBill.handleBillerCallback({
         reference,
         status,
         reason: typeof body.reason === 'string' ? body.reason : undefined,
+        billerReference:
+          typeof body.billerReference === 'string'
+            ? body.billerReference
+            : undefined,
+        amountMinor,
       });
       res.status(200).json({
         reference,

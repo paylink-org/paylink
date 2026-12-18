@@ -677,6 +677,117 @@ describe('settle outcomes', () => {
     expect(wallet.captureHold).not.toHaveBeenCalled();
   });
 
+  it('terminal Failed/Rejected/Completed are never overwritten by paid/unknown/accepted callbacks', async () => {
+    const { service, payCmd, gateway, wallet, store, fraud } = setup();
+    // Refunded (failed submit): unknown + accepted callbacks conflict+flag.
+    vi.mocked(gateway.submitPayment).mockResolvedValue({
+      status: 'failed',
+      reason: 'refused',
+    });
+    await service.pay(payCmd());
+    for (const status of ['unknown', 'accepted'] as const) {
+      const res = await service.handleBillerCallback({
+        reference: 'pay-1',
+        status,
+      });
+      expect(res.conflict).toBe(true);
+      expect(res.payment.state).toBe(PaymentState.Refunded);
+    }
+    expect(
+      store.payments.get('pay-1')?.supportFlags.map((f) => f.type),
+    ).toEqual([
+      'conflicting_outcome_after_terminal',
+      'conflicting_outcome_after_terminal',
+    ]);
+    expect(wallet.captureHold).not.toHaveBeenCalled();
+    expect(wallet.releaseHold).toHaveBeenCalledOnce();
+
+    // Rejected (fraud): paid callback conflicts+flags, no capture.
+    fraud.check.mockResolvedValue({
+      allowed: false,
+      reason: 'velocity',
+    } as never);
+    await service.pay(payCmd({ idempotencyKey: 'key-2' }));
+    expect(store.payments.get('pay-2')?.state).toBe(PaymentState.Rejected);
+    const paid = await service.handleBillerCallback({
+      reference: 'pay-2',
+      status: 'completed',
+    });
+    expect(paid.conflict).toBe(true);
+    expect(paid.payment.state).toBe(PaymentState.Rejected);
+    expect(store.payments.get('pay-2')?.supportFlags).toEqual([
+      expect.objectContaining({
+        type: 'conflicting_outcome_after_terminal',
+        from: PaymentState.Rejected,
+      }),
+    ]);
+    expect(wallet.captureHold).not.toHaveBeenCalled();
+
+    // Completed: unknown callback conflicts+flags, state stays Completed.
+    fraud.check.mockResolvedValue({ allowed: true } as never);
+    vi.mocked(gateway.submitPayment).mockResolvedValue({
+      status: 'completed',
+      billerReference: 'meter-1',
+    });
+    await service.pay(payCmd({ idempotencyKey: 'key-3' }));
+    const unknown = await service.handleBillerCallback({
+      reference: 'pay-3',
+      status: 'unknown',
+    });
+    expect(unknown.conflict).toBe(true);
+    expect(unknown.payment.state).toBe(PaymentState.Completed);
+    expect(wallet.captureHold).toHaveBeenCalledOnce();
+    expect(wallet.releaseHold).toHaveBeenCalledOnce();
+  });
+
+  it('callback amount/biller-reference must bind to the stored payment', async () => {
+    const { service, payCmd, gateway, wallet, store } = setup();
+    vi.mocked(gateway.submitPayment).mockResolvedValue({
+      status: 'accepted',
+      billerReference: '0100',
+    });
+    await service.pay(
+      payCmd({
+        billerCode: 'TopUpNet',
+        billerReference: '0100',
+        amount: '50.00',
+        customerInput: { phone: '0100' },
+      }),
+    );
+    // Wrong amount: refused+flagged, still SentToBiller, no capture.
+    const wrongAmount = await service.handleBillerCallback({
+      reference: 'pay-1',
+      status: 'completed',
+      billerReference: '0100',
+      amountMinor: 4_900n,
+    });
+    expect(wrongAmount.conflict).toBe(true);
+    expect(wrongAmount.payment.state).toBe(PaymentState.SentToBiller);
+    // Wrong biller reference: same.
+    const wrongRef = await service.handleBillerCallback({
+      reference: 'pay-1',
+      status: 'completed',
+      billerReference: '0199',
+      amountMinor: 5_000n,
+    });
+    expect(wrongRef.conflict).toBe(true);
+    expect(wrongRef.payment.state).toBe(PaymentState.SentToBiller);
+    expect(
+      store.payments.get('pay-1')?.supportFlags.map((f) => f.type),
+    ).toEqual(['outcome_binding_mismatch', 'outcome_binding_mismatch']);
+    expect(wallet.captureHold).not.toHaveBeenCalled();
+    // Correct binding settles exactly once.
+    const ok = await service.handleBillerCallback({
+      reference: 'pay-1',
+      status: 'completed',
+      billerReference: '0100',
+      amountMinor: 5_000n,
+    });
+    expect(ok.conflict).toBe(false);
+    expect(ok.payment.state).toBe(PaymentState.Completed);
+    expect(wallet.captureHold).toHaveBeenCalledOnce();
+  });
+
   it('U16 TopUpNet accepted stays SentToBiller; callback completes once', async () => {
     const { service, payCmd, gateway, wallet, setNow, getNow } = setup();
     vi.mocked(gateway.submitPayment).mockResolvedValue({
