@@ -7,17 +7,19 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-paylink}
+      # API runs as the restricted application login, not the schema owner.
       DB_USER: ${DB_APP_USER:-paylink_app}
       DB_PASSWORD: ${DB_APP_PASSWORD:-change-me-app-local-only}
-      DB_USER: ${DB_USER:-paylink}
-      # Local development default; optional .env values override it.
-      DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
       ELECTROCO_URL: http://mock-billers:${ELECTROCO_PORT:-4101}
       ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
       AQUACO_URL: http://mock-billers:${AQUACO_PORT:-4102}
       TOPUPNET_URL: http://mock-billers:${TOPUPNET_PORT:-4103}
       TOPUPNET_CALLBACK_URL: http://api:${PORT:-3000}/callbacks/topupnet
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
+      SUPPORT_AUTH_MODE: ${SUPPORT_AUTH_MODE:-disabled}
+      UNKNOWN_REQUERY_POLL_MS: ${UNKNOWN_REQUERY_POLL_MS:-30000}
+      AGENT_COMMISSION_PERCENT: ${AGENT_COMMISSION_PERCENT:-40}
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     depends_on:
