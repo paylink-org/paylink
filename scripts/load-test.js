@@ -1,3 +1,4 @@
+/* global __ENV, __VU, __ITER */
 // PayLink load test (NFR-02): 100 payments/second for 1 minute.
 // Run: k6 run scripts/load-test.js
 // Env: BASE_URL (default http://localhost:3000), CUSTOMER_ID (seeded, funded
