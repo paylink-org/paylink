@@ -16,6 +16,7 @@ import {
 } from '../domain/payment-record.js';
 import { PaymentState } from '../domain/payment-state.js';
 import { nextUnknownRequeryAt } from '../domain/unknown-requery.js';
+import { cairoCalendarDay } from '../../../common/cairo-date.js';
 import type { PaymentEvents, PaymentOutcome } from '../payment-events.js';
 import type { IdempotencyService } from './idempotency.js';
 import {
@@ -401,7 +402,9 @@ export class PayBillService {
               pushTarget: customer.pushTarget,
               email: customer.email,
               state: PaymentState.Completed,
-              biller: payment.billerCode,            businessDate: payment.createdAt.toISOString().slice(0, 10),            providerReference: payment.billerReference,
+              biller: payment.billerCode,
+              businessDate: cairoCalendarDay(payment.createdAt),
+              providerReference: payment.billerReference,
               amountMinor: payment.amountMinor,
               feeMinor: payment.feeMinor,
             };
@@ -458,7 +461,11 @@ export class PayBillService {
               phone: customer.phone,
               pushTarget: customer.pushTarget,
               email: customer.email,
-              biller: payment.billerCode, businessDate: payment.createdAt.toISOString().slice(0, 10), providerReference: payment.billerReference, amountMinor: payment.amountMinor, state: PaymentState.Failed,
+              biller: payment.billerCode,
+              businessDate: cairoCalendarDay(payment.createdAt),
+              providerReference: payment.billerReference,
+              amountMinor: payment.amountMinor,
+              state: PaymentState.Failed,
               reason: result.reason,
             };
           }
@@ -518,7 +525,11 @@ export class PayBillService {
     });
 
     if (event) {
-      void this.deps.events.publishAfterCommit(event);
+      void this.deps.events.publishAfterCommit(event).catch(() => {
+        this.logger.error(
+          `Payment ${reference} committed but publication failed. Replay the outcome.`,
+        );
+      });
     }
     return settled;
   }

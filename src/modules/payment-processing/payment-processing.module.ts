@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bullmq';
+import { BullModule, getFlowProducerToken } from '@nestjs/bullmq';
+import type { FlowProducer } from 'bullmq';
+import { enqueueOutcome } from '../../broker/payment-jobs.js';
 import { role } from '../../config/runtime.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
@@ -45,7 +47,11 @@ import {
 const broker = role === 'api';
 const producer = 'payment-outcomes';
 @Module({
-  imports: [ConfigModule, BillerIntegrationModule,...(broker?[BullModule.registerQueue({name:producer}),BullModule.registerFlowProducer({name:producer})]:[])],
+  imports: [
+    ConfigModule,
+    BillerIntegrationModule,
+    ...(broker ? [BullModule.registerFlowProducer({ name: producer })] : []),
+  ],
   controllers: [PaymentsController],
   providers: [
     {
@@ -63,7 +69,14 @@ const producer = 'payment-outcomes';
       useFactory: (config: ConfigService) =>
         config.getOrThrow<string>('TOPUPNET_CALLBACK_SECRET'),
     },
-    PaymentEvents,
+    broker
+      ? {
+          provide: PaymentEvents,
+          inject: [getFlowProducerToken(producer)],
+          useFactory: (flow: FlowProducer) =>
+            new PaymentEvents((event) => enqueueOutcome(flow, event)),
+        }
+      : PaymentEvents,
     PostgresIdempotencyStore,
     PostgresPaymentStore,
     { provide: PAYMENT_STORE, useExisting: PostgresPaymentStore },
