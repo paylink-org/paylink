@@ -235,7 +235,7 @@ The Payment Processing simulator reads `simulated_settlement_payments` and recor
 
 ## Phase 2 status
 
-Implemented in the Phase 2 stack (293 unit tests, 46 e2e tests against Postgres, 87.8% statement coverage at time of writing; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
+Implemented in Phase 2 (gate rerun Dec 18: 20 tables / 10 migrations PASS, HC1–HC8 present PASS, coverage config enforces 70% threshold; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
 
 - **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
 - **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
@@ -280,7 +280,7 @@ npm run test:e2e
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
 - **Biller timeout: 10 seconds** — `BILLER_TIMEOUT_MS` defaults to 10000 (requirements pack).
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
-- **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
+- **Table-count gate passed:** 20 tables, 10 migrations (gate requires ≥10 tables).
 
 ## Repository guide
 
@@ -384,7 +384,7 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 
 ## Phase 2 status
 
-Implemented in the Phase 2 stack (293 unit tests, 46 e2e tests against Postgres, 87.8% statement coverage at time of writing; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
+Implemented in Phase 2 (gate rerun Dec 18: 20 tables / 10 migrations PASS, HC1–HC8 present PASS, coverage config enforces 70% threshold; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
 
 - **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
 - **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
@@ -429,7 +429,7 @@ npm run test:e2e
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
 - **Biller timeout: 10 seconds** — `BILLER_TIMEOUT_MS` defaults to 10000 (requirements pack).
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
-- **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
+- **Table-count gate passed:** 20 tables, 10 migrations (gate requires ≥10 tables).
 
 ## Repository guide
 
