@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { PaymentState } from '../src/modules/payment-processing/domain/payment-state.js';
+import {
+  NOTIFICATION_STATUS_PORT,
+  type NotificationStatusPort,
+} from '../src/modules/payment-processing/application/payment-ports.js';
 import { PaymentEvents } from '../src/modules/payment-processing/payment-events.js';
 import { Notifications } from '../src/modules/notifications/application/notifications.js';
 import { SimulatedProvider } from '../src/modules/notifications/adapters/simulated-provider.js';
@@ -124,6 +128,13 @@ it('HC5: keeps the committed result intact, isolates failures, and records timed
     },
     { timeout: 3000 },
   );
+  const lookup = app.get<NotificationStatusPort>(NOTIFICATION_STATUS_PORT);
+  expect(await lookup.deliveriesForPayment(randomUUID())).toEqual([]);
+  expect(await lookup.deliveriesForPayment(completed.paymentReference)).toEqual([
+    { channel: 'Email', status: 'Delivered', attempts: 3 },
+    { channel: 'Push', status: 'Undelivered', attempts: 1 },
+    { channel: 'SMS', status: 'Undelivered', attempts: 4 },
+  ]);
   expect(completed.state).toBe(PaymentState.Completed);
   expect(calls).toHaveLength(8);
   const attempts = await db.query<

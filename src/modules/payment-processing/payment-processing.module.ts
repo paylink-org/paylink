@@ -8,6 +8,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { BillerGatewayFactory } from '../biller-integration/adapters/biller-gateway.factory.js';
 import { BillerIntegrationModule } from '../biller-integration/biller-integration.module.js';
 import { AccountsWalletModule } from '../accounts-wallet/accounts-wallet.module.js';
+import { AccountsService } from '../accounts-wallet/application/accounts.service.js';
 import { AuditModule } from '../audit/audit.module.js';
 import { BillerCatalogModule } from '../biller-catalog/biller-catalog.module.js';
 import { FeesCommissionsModule } from '../fees-commissions/fees-commissions.module.js';
@@ -43,6 +44,7 @@ import {
   PaymentsController,
   TOPUPNET_CALLBACK_SECRET,
 } from './presentation/payments.controller.js';
+import { CUSTOMER_IDENTITY, VerifiedCustomerIdentity } from './presentation/customer-identity.js';
 import {
   createSupportIdentity,
   SUPPORT_IDENTITY,
@@ -64,14 +66,12 @@ const producer = 'payment-outcomes';
   ],
   controllers: [PaymentsController],
   providers: [
+    { provide: CUSTOMER_IDENTITY, inject: [AccountsService, ConfigService], useFactory: (a: AccountsService, c: ConfigService) => new VerifiedCustomerIdentity(a, c.getOrThrow<string>('NODE_ENV')) },
     {
       provide: SUPPORT_IDENTITY,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        createSupportIdentity(
-          config.getOrThrow<SupportAuthMode>('SUPPORT_AUTH_MODE'),
-          config.getOrThrow<string>('NODE_ENV'),
-        ),
+      inject: [ConfigService, AccountsService],
+      useFactory: (config: ConfigService, accounts: AccountsService) =>
+        createSupportIdentity(config.getOrThrow<SupportAuthMode>('SUPPORT_AUTH_MODE'), config.getOrThrow<string>('NODE_ENV'), accounts),
     },
     {
       provide: TOPUPNET_CALLBACK_SECRET,

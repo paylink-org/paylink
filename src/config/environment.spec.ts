@@ -116,7 +116,7 @@ it('parses and bounds AGENT_COMMISSION_PERCENT (FR-17)', () => {
 });
 
 it('support auth defaults to disabled; header mode is dev/test only', () => {
-  expect(validateEnvironment(valid).SUPPORT_AUTH_MODE).toBe('disabled');
+  expect(validateEnvironment(valid).SUPPORT_AUTH_MODE).toBe('verified');
   expect(
     validateEnvironment({ ...valid, SUPPORT_AUTH_MODE: 'header' })
       .SUPPORT_AUTH_MODE,

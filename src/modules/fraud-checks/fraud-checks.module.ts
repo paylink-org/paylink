@@ -16,15 +16,15 @@ import { DailyLimitCheck } from './handlers/daily-limit.check.js';
 import { SingleLimitCheck } from './handlers/single-limit.check.js';
 import { VelocityCheck } from './handlers/velocity.check.js';
 import {
-  InMemoryAccountBlockStore,
-  InMemoryVelocityUsageStore,
-} from './infrastructure/in-memory-stores.js';
+  PostgresAccountBlockStore,
+  PostgresVelocityUsageStore,
+} from './infrastructure/postgres-stores.js';
 
 @Module({
   providers: [
     { provide: FRAUD_CONFIG, useFactory: () => loadFraudConfig() },
-    { provide: VELOCITY_USAGE_STORE, useClass: InMemoryVelocityUsageStore },
-    { provide: ACCOUNT_BLOCK_STORE, useClass: InMemoryAccountBlockStore },
+    { provide: VELOCITY_USAGE_STORE, useClass: PostgresVelocityUsageStore },
+    { provide: ACCOUNT_BLOCK_STORE, useClass: PostgresAccountBlockStore },
     // Placeholder until payment orchestration supplies real totals.
     {
       provide: DAILY_TOTALS_READER,

@@ -338,6 +338,7 @@ function setup() {
   const events = {
     publishAfterCommit: vi.fn(async () => {
       log.push('event');
+      return Promise.resolve();
     }),
   };
   const service = new PayBillService({
@@ -455,8 +456,19 @@ describe('inquiry (US-10)', () => {
 });
 
 describe('pay happy path and rejections', () => {
+  it('keeps the committed payment if broker publication fails', async () => {
+    const { service, payCmd, events, store, wallet } = setup();
+    events.publishAfterCommit.mockRejectedValueOnce(new Error('offline'));
+    await expect(service.pay(payCmd())).resolves.toMatchObject({
+      state: PaymentState.Completed,
+    });
+    expect(store.payments.get('pay-1')?.state).toBe(PaymentState.Completed);
+    expect(wallet.releaseHold).not.toHaveBeenCalled();
+  });
+
   it('U6/U7 fraud -> hold -> submit -> capture -> event, in order', async () => {
-    const { service, payCmd, log, events, store } = setup();
+    const { service, payCmd, log, events, store, setNow } = setup();
+    setNow(new Date('2026-12-17T22:30:00Z'));
     const result = await service.pay(payCmd());
     expect(result).toEqual({
       reference: 'pay-1',
@@ -481,6 +493,7 @@ describe('pay happy path and rejections', () => {
     expect(events.publishAfterCommit).toHaveBeenCalledWith(
       expect.objectContaining({
         state: PaymentState.Completed,
+        businessDate: '2026-12-18',
         amountMinor: 35_000n,
         feeMinor: 250n,
       }),
@@ -542,7 +555,8 @@ describe('pay happy path and rejections', () => {
 
 describe('settle outcomes', () => {
   it('U10 biller refusal -> Failed -> release -> Refunded, no fee/commission', async () => {
-    const { service, payCmd, gateway, wallet, events } = setup();
+    const { service, payCmd, gateway, wallet, events, setNow } = setup();
+    setNow(new Date('2026-12-17T22:30:00Z'));
     vi.mocked(gateway.submitPayment).mockResolvedValue({
       status: 'failed',
       reason: 'meter blocked',
@@ -556,7 +570,10 @@ describe('settle outcomes', () => {
     expect(wallet.captureHold).not.toHaveBeenCalled();
     expect(wallet.creditCommission).not.toHaveBeenCalled();
     expect(events.publishAfterCommit).toHaveBeenCalledWith(
-      expect.objectContaining({ state: PaymentState.Failed }),
+      expect.objectContaining({
+        state: PaymentState.Failed,
+        businessDate: '2026-12-18',
+      }),
     );
   });
 

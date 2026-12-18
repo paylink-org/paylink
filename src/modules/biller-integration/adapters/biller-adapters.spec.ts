@@ -227,6 +227,11 @@ describe('BillerGatewayFactory', () => {
     const factory = new BillerGatewayFactory([
       electroAdapter({ baseUrl: 'http://127.0.0.1:1' }),
       new AquaCoAdapter({ baseUrl: urls.aqua, timeoutMs: 2000 }),
+      new TopUpNetAdapter({
+        baseUrl: urls.topup,
+        timeoutMs: 2000,
+        callbackUrl: 'http://localhost:3000/callbacks/topupnet',
+      }),
     ]);
     await expect(
       factory.for('ELECTROCO').inquire('1000001'),
@@ -239,5 +244,13 @@ describe('BillerGatewayFactory', () => {
     ).resolves.toMatchObject({
       amountMinor: 12000n,
     });
+    await expect(
+      factory.for('AQUACO').submitPayment(request('A-2', '2000001', 12000n)),
+    ).resolves.toMatchObject({ status: 'completed' });
+    await expect(
+      factory
+        .for('TOPUPNET')
+        .submitPayment(request('T-2', '01000000000', 5000n)),
+    ).resolves.toMatchObject({ status: 'accepted' });
   });
 });

@@ -24,18 +24,32 @@ export interface VerifiedActor {
 }
 
 export interface ActorIdentity {
-  /** Returns the verified actor, or throws 401/403. */
   authenticate(headers: {
     actorId: string | undefined;
     role: string | undefined;
-  }): VerifiedActor;
+    authorization?: string | undefined;
+  }): Promise<VerifiedActor>;
+}
+
+export interface TokenVerifier { authenticate(token: string): Promise<{id:string; role:string}> }
+export function bearerToken(a?: string): string | undefined { return typeof a==='string' ? /^Bearer (\S+)$/i.exec(a)?.[1] : undefined; }
+/** Verified provider: role/id from bearer token via AccountsService.authenticate. */
+export class VerifiedActorIdentity implements ActorIdentity {
+  constructor(private readonly accounts: TokenVerifier) {}
+  async authenticate(headers:{authorization?:string; role?:string; actorId?:string}): Promise<VerifiedActor> {
+    const token=bearerToken(headers.authorization);
+    if(!token) throw new UnauthorizedException('Bearer token required');
+    const actor=await this.accounts.authenticate(token);
+    if(!ROLES.includes(actor.role as ActorRole)) throw new ForbiddenException('Unknown role');
+    return {id:actor.id, role:actor.role as ActorRole};
+  }
 }
 
 export const ACTOR_IDENTITY = Symbol('ACTOR_IDENTITY');
 
 /** Default: no verified identity binding exists, so deny everything. */
 export class DisabledActorIdentity implements ActorIdentity {
-  authenticate(): VerifiedActor {
+  async authenticate(): Promise<VerifiedActor> {
     throw new ForbiddenException(
       'Privileged routes are disabled until a verified identity provider is bound',
     );
@@ -49,10 +63,10 @@ const ROLES: readonly ActorRole[] = ['admin', 'customer', 'support', 'agent'];
  * selectable in production (see CATALOG_AUTH_MODE validation).
  */
 export class HeaderActorIdentity implements ActorIdentity {
-  authenticate(headers: {
+  async authenticate(headers: {
     actorId: string | undefined;
     role: string | undefined;
-  }): VerifiedActor {
+  }): Promise<VerifiedActor> {
     if (!headers.actorId?.trim() || !headers.role?.trim()) {
       throw new UnauthorizedException(
         'x-actor-id and x-role headers are required',
@@ -65,12 +79,14 @@ export class HeaderActorIdentity implements ActorIdentity {
   }
 }
 
-export type CatalogAuthMode = 'disabled' | 'header';
+export type CatalogAuthMode = 'verified' | 'disabled' | 'header';
 
 export function createActorIdentity(
   mode: CatalogAuthMode,
   nodeEnv: string,
+  accounts?: TokenVerifier,
 ): ActorIdentity {
+  if (mode === 'verified' && accounts) return new VerifiedActorIdentity(accounts);
   if (mode === 'header' && nodeEnv !== 'production') {
     return new HeaderActorIdentity();
   }

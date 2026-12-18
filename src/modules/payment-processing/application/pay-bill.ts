@@ -16,6 +16,7 @@ import {
 } from '../domain/payment-record.js';
 import { PaymentState } from '../domain/payment-state.js';
 import { nextUnknownRequeryAt } from '../domain/unknown-requery.js';
+import { cairoCalendarDay } from '../../../common/cairo-date.js';
 import type { PaymentEvents, PaymentOutcome } from '../payment-events.js';
 import type { IdempotencyService } from './idempotency.js';
 import {
@@ -525,7 +526,11 @@ export class PayBillService {
     });
 
     if (event) {
-      void this.deps.events.publishAfterCommit(event);
+      void this.deps.events.publishAfterCommit(event).catch(() => {
+        this.logger.error(
+          `Payment ${reference} committed but publication failed. Replay the outcome.`,
+        );
+      });
     }
     return settled;
   }

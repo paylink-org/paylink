@@ -1,6 +1,6 @@
 # ADR · Payment outcomes through Redis and BullMQ
 
-**Status** · Local draft for task #37. The handoff requires a working end-to-end bill payment and all eight hard cases before integration. These checks remain open.
+**Status** · Local draft for task #37. The handoff requires a working end-to-end bill payment and all eight hard cases before integration. The hard cases use test doubles. The live payment gate remains open.
 
 ## Decision
 
@@ -30,6 +30,6 @@ Reconciliation records a payment once per reference without overwriting later st
 
 The original RxJS observer is simpler for local tests but cannot cross processes. Redis Pub/Sub would lose messages while a subscriber is disconnected. BullMQ gives each worker an independent backlog at the cost of a Redis service and eventual consistency.
 
-The database and Redis do not commit together. A crash or rejected publish between payment commit and queue acceptance requires replay using the same identifiers. A publish error must never reverse a committed payment. The payment team can close this gap with an outbox in the payment transaction. The CLI exercises this boundary with supplied outcomes and cannot prove wallet correctness.
+The database and Redis do not commit together. A crash or rejected publish between payment commit and queue acceptance requires replay using the same identifiers. Payment Processing logs the reference on a rejected publish and preserves the committed payment. Replay is manual. The payment team can close this gap with an outbox in the payment transaction. The CLI exercises this boundary with supplied outcomes and cannot prove wallet correctness.
 
 See the [Compose outage tests](../../test/broker.compose-spec.ts) and [run instructions](../../README.md#broker-draft-and-outage-test).
