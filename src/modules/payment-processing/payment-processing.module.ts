@@ -7,6 +7,11 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 
 import { BillerGatewayFactory } from '../biller-integration/adapters/biller-gateway.factory.js';
 import { BillerIntegrationModule } from '../biller-integration/biller-integration.module.js';
+import { AccountsWalletModule } from '../accounts-wallet/accounts-wallet.module.js';
+import { AuditModule } from '../audit/audit.module.js';
+import { BillerCatalogModule } from '../biller-catalog/biller-catalog.module.js';
+import { FeesCommissionsModule } from '../fees-commissions/fees-commissions.module.js';
+import { FraudChecksModule } from '../fraud-checks/fraud-checks.module.js';
 import { PostgresIdempotencyStore } from './adapters/postgres-idempotency.js';
 import { PostgresPaymentStore } from './adapters/postgres-payments.js';
 import { portBindingProviders } from './adapters/port-bindings.js';
@@ -50,6 +55,11 @@ const producer = 'payment-outcomes';
   imports: [
     ConfigModule,
     BillerIntegrationModule,
+    AccountsWalletModule,
+    AuditModule,
+    BillerCatalogModule,
+    FeesCommissionsModule,
+    FraudChecksModule,
     ...(broker ? [BullModule.registerFlowProducer({ name: producer })] : []),
   ],
   controllers: [PaymentsController],
