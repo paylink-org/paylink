@@ -101,6 +101,8 @@ docker compose up --build
 
 The one-shot `migrate` service applies database migrations and prepares the restricted application login before the API starts. Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
 
+The API also waits for all three mock-biller HTTP endpoints. The same application image is shared by `api`, `migrate` and `mock-billers`. For commit-tagged images, the main-triggered Compose workflow, and the tested rollback procedure, see [deployment and rollback](docs/design/deployment.md).
+
 To inspect or stop the stack:
 
 ```bash

@@ -1,6 +1,8 @@
 services:
   api:
+    image: ${PAYLINK_IMAGE:-${COMPOSE_PROJECT_NAME}-api:local}
     build: .
+    pull_policy: never
     environment:
       PORT: ${PORT:-3000}
       NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
@@ -9,9 +11,6 @@ services:
       DB_NAME: ${DB_NAME:-paylink}
       DB_USER: ${DB_APP_USER:-paylink_app}
       DB_PASSWORD: ${DB_APP_PASSWORD:-change-me-app-local-only}
-      DB_USER: ${DB_USER:-paylink}
-      # Local development default; optional .env values override it.
-      DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
       ELECTROCO_URL: http://mock-billers:${ELECTROCO_PORT:-4101}
       ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
@@ -19,14 +18,14 @@ services:
       TOPUPNET_URL: http://mock-billers:${TOPUPNET_PORT:-4103}
       TOPUPNET_CALLBACK_URL: http://api:${PORT:-3000}/callbacks/topupnet
     ports:
-      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
+      - '127.0.0.1:${PORT:-3000}:${PORT:-3000}'
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
       mock-billers:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test:
         - CMD
@@ -41,8 +40,9 @@ services:
       retries: 5
 
   migrate:
-    build: .
-    command: ["npm", "run", "database:setup"]
+    image: ${PAYLINK_IMAGE:-${COMPOSE_PROJECT_NAME}-api:local}
+    pull_policy: never
+    command: ['npm', 'run', 'database:setup']
     environment:
       DB_HOST: postgres
       DB_PORT: 5432
@@ -70,17 +70,31 @@ services:
         condition: service_healthy
 
   mock-billers:
-    build: .
-    command: ["node", "dist/mock-billers/main.js"]
+    image: ${PAYLINK_IMAGE:-${COMPOSE_PROJECT_NAME}-api:local}
+    pull_policy: never
+    command: ['node', 'dist/mock-billers/main.js']
     environment:
       ELECTROCO_PORT: ${ELECTROCO_PORT:-4101}
       AQUACO_PORT: ${AQUACO_PORT:-4102}
       TOPUPNET_PORT: ${TOPUPNET_PORT:-4103}
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
     ports:
-      - "127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}"
-      - "127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}"
-      - "127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}"
+      - '127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}'
+      - '127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}'
+      - '127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          Promise.all(['ELECTROCO_PORT','AQUACO_PORT','TOPUPNET_PORT'].map(port =>
+          fetch('http://127.0.0.1:' + process.env[port] + '/_control', { signal: AbortSignal.timeout(3000) })))
+          .then(results => process.exit(results.every(result => result.ok) ? 0 : 1)).catch(() => process.exit(1))
+      interval: 5s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
 
   postgres:
     image: postgres:17-bookworm
@@ -91,7 +105,11 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"',
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
