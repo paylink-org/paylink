@@ -91,19 +91,19 @@ Phase 1 requires a **minimal running application and database**, not working pay
 
 The Docker setup runs the **NestJS application** and **PostgreSQL database** together. You do not need a local Node.js or PostgreSQL installation when using Compose.
 
-With Docker running, clone the private repository using the URL from GitHub's **Code** menu and start the stack. No environment file or setup script is required:
+With Docker running and GitHub access to the private repository, run these two commands from a directory without an existing `paylink` folder. Leave ports 3000 and 4101–4103 free. No environment file is required.
 
 ```bash
-git clone <repository-url>
-cd <repository-directory>
-docker compose up --build
+git clone https://github.com/paylink-org/paylink.git
+docker compose -f paylink/docker-compose.yml up --build -d --wait
 ```
 
 Compose runs PostgreSQL, Redis, the mock billers, the API and separate notifications and reconciliation workers. The one-shot `migrate` service applies migrations and prepares the restricted application login before the API and workers start. Check [API health](http://localhost:3000/health) for `status: "ok"` and a database status of `up`.
 
-To inspect or stop the stack:
+Enter the repository before running further commands. These commands show service status, follow logs (press Ctrl+C to exit) and stop the stack.
 
 ```bash
+cd paylink
 docker compose ps
 docker compose logs -f
 docker compose down
@@ -166,7 +166,7 @@ The application role has only SELECT and INSERT on `ledger_entries` and `audit_r
 
 The [broker decision record](docs/design/payment-broker.md) covers the draft and outstanding integration gate. Compose selects the process with `PAYLINK_ROLE`. Running Nest directly without it retains the in-process Observer for local development and database tests.
 
-Run `npm run test:broker` with Docker running to start an isolated project, stop each worker in turn and verify recovery. It uses port 35439 by default. Set `BROKER_TEST_PORT` to select a free port.
+Run `npm run test:broker` with Docker running to start an isolated project, stop each worker in turn and verify recovery. It uses port 35439 by default. Set `BROKER_TEST_PORT` to select a free API port. Stop the quick-start stack first or set different `ELECTROCO_PORT`, `AQUACO_PORT` and `TOPUPNET_PORT` values for the test.
 
 For a manual simulation, save this committed outcome as `outcome.json`. The CLI exercises the API publisher with synthetic data. It does not charge a wallet.
 
@@ -231,7 +231,7 @@ The Payment Processing simulator reads `simulated_settlement_payments` and recor
 
 ## Phase 2 status
 
-Implemented in the Phase 2 stack (293 unit tests, 46 e2e tests against Postgres, 87.8% statement coverage at time of writing; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
+See the [verification checklist](docs/gate-checklist.md) for test counts, coverage, startup evidence and remaining integration work. The API starts with the database and workers. A live payment still requires the port bindings listed below.
 
 - **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
 - **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
@@ -245,6 +245,7 @@ Design notes: [ADR — idempotency and hold/release](docs/adr-idempotency-hold-r
 ```bash
 npm ci
 npm run lint:check
+npx tsc --noEmit
 npm run build
 npm run test:ci        # unit tests, no database needed
 npm run test:cov       # unit coverage
@@ -276,7 +277,7 @@ npm run test:e2e
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
 - **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
-- **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
+- **Support lookup** reads channel, status and attempts from stored deliveries. Full support responses still require the ledger binding.
 
 ## Repository guide
 
@@ -339,7 +340,7 @@ With `DB_*` pointing to a PostgreSQL test database where the test user can creat
 
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
 
-The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, the unit suite with domain coverage, `npm run database:setup`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database whose fixture owner can create schemas and roles.
+The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npx tsc --noEmit`, `npm run build`, the unit suite with domain coverage, `npm run database:setup`, `npm run test:e2e` and `npm run test:broker` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database whose fixture owner can create schemas and roles.
 
 ### Domain coverage
 
@@ -367,6 +368,8 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 
 ## Project documents
 
+- [Phase 2 report draft](docs/phase-2-report.pdf) and [demo script](docs/demo-script.md)
+
 - **Primary source:** *PayLink Year Work Project - Student Brief* (provided by the professor).
 - **Team execution plan:** *PayLink_Phase1_Task_Plan* (work allocation and internal deadlines).
 - **Requirements:** [`docs/requirements.md`](docs/requirements.md) — to be completed in Phase 1.
@@ -380,7 +383,7 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 
 ## Phase 2 status
 
-Implemented in the Phase 2 stack (293 unit tests, 46 e2e tests against Postgres, 87.8% statement coverage at time of writing; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
+See the [verification checklist](docs/gate-checklist.md) for test counts, coverage, startup evidence and remaining integration work. The API starts with the database and workers. A live payment still requires the port bindings listed below.
 
 - **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
 - **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
@@ -394,6 +397,7 @@ Design notes: [ADR — idempotency and hold/release](docs/adr-idempotency-hold-r
 ```bash
 npm ci
 npm run lint:check
+npx tsc --noEmit
 npm run build
 npm run test:ci        # unit tests, no database needed
 npm run test:cov       # unit coverage
@@ -425,7 +429,7 @@ npm run test:e2e
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
 - **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
-- **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
+- **Support lookup** reads channel, status and attempts from stored deliveries. Full support responses still require the ledger binding.
 
 ## Repository guide
 
@@ -508,6 +512,8 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 | [Observer](docs/design/observer.md) | Deliver committed payment outcomes to Notifications while keeping provider retries outside the payment transaction. | Publisher [`src/modules/payment-processing/`](src/modules/payment-processing/) · Subscriber [`src/modules/notifications/adapters/`](src/modules/notifications/adapters/) |
 
 ## Project documents
+
+- [Phase 2 report draft](docs/phase-2-report.pdf) and [demo script](docs/demo-script.md)
 
 - **Primary source:** *PayLink Year Work Project - Student Brief* (provided by the professor).
 - **Team execution plan:** *PayLink_Phase1_Task_Plan* (work allocation and internal deadlines).
