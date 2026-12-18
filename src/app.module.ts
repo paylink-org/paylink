@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { SimulatedSettlementPayments } from './modules/payment-processing/simulated-settlement-payments.js';
+import { RealSettlementPayments } from './modules/reconciliation/adapters/real-settlement-payments.js';
 import { BullModule } from '@nestjs/bullmq';
 import { role } from './config/runtime.js';
 import {
@@ -91,10 +91,10 @@ const features = {
     role === 'reconciliation'
       ? [
           {
-            provide: SimulatedSettlementPayments,
+            provide: RealSettlementPayments,
             inject: [DataSource],
             useFactory: (db: DataSource) =>
-              new SimulatedSettlementPayments(db.manager),
+              new RealSettlementPayments(db.manager),
           },
           ReconciliationWorker,
         ]

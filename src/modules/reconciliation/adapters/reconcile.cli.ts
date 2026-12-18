@@ -1,15 +1,18 @@
 import { readFile } from 'node:fs/promises';
-import db from '../../../database/data-source.js';
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from '../../../app.module.js';
 import { Reconciliation } from '../application/reconciliation.js';
 import { InvalidSettlement } from '../application/settlement-file.js';
-import { PostgresReports } from './postgres-reports.js';
 
 const [command, argument, date] = process.argv.slice(2);
+let app: Awaited<ReturnType<typeof NestFactory.createApplicationContext>> | undefined;
 try {
   if (!argument || !(command === 'import' || (command === 'report' && date)))
     throw new InvalidSettlement('Use import FILE or report BILLER YYYY-MM-DD');
-  await db.initialize();
-  const service = new Reconciliation(new PostgresReports(db));
+  // Real resolution needs PayBillService (wallet capture/release), so the
+  // CLI resolves Reconciliation from the Nest module graph.
+  app = await NestFactory.createApplicationContext(AppModule, { logger: false });
+  const service = app.get(Reconciliation);
   const report =
     command === 'import'
       ? await service.importFile(await readFile(argument, 'utf8'))
@@ -27,5 +30,5 @@ try {
   );
   process.exitCode = 1;
 } finally {
-  if (db.isInitialized) await db.destroy();
+  await app?.close();
 }
