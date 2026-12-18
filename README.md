@@ -99,7 +99,7 @@ cd <repository-directory>
 docker compose up --build
 ```
 
-Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Compose runs `api`, `notifications`, `reconciliation`, `redis` and `postgres`. The one-shot `migrate` service exits successfully before the application services start.
+Compose runs PostgreSQL, Redis, the mock billers, the API and separate notifications and reconciliation workers. The one-shot `migrate` service applies migrations and prepares the restricted application login before the API and workers start. Check [API health](http://localhost:3000/health) for `status: "ok"` and a database status of `up`.
 
 To inspect or stop the stack:
 
@@ -123,12 +123,14 @@ Development environment variables:
 | `DB_HOST` | PostgreSQL hostname inside Compose; fixed by Compose | `postgres` |
 | `DB_PORT` | PostgreSQL port inside Compose; fixed by Compose | `5432` |
 | `DB_NAME` | Application database | `paylink` |
-| `DB_USER` | Database user | `paylink` |
-| `DB_PASSWORD` | Local development database password | `change-me-local-only` |
+| `DB_USER` | Schema owner for the database setup service | `paylink` |
+| `DB_PASSWORD` | Local development schema-owner password | `change-me-local-only` |
+| `DB_APP_USER` | Dedicated application login | `paylink_app` |
+| `DB_APP_PASSWORD` | Separate local development application password | `change-me-app-local-only` |
 
-> Compose supplies the database settings to TypeORM. PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the password in `.env` does not change the existing database user's password.
+> PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the schema-owner password in `.env` does not change that database user's password. The database setup service prepares the application login and refreshes its restricted permissions. Compose supplies only the application login to the API container.
 
-Outside Compose, provide `DB_HOST`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` through the environment or an optional `.env`. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535; `NODE_ENV` must be `development`, `test`, or `production`. Docker uses `NODE_ENV=production`. Invalid configuration stops startup.
+Outside Compose, use the schema owner's `DB_USER`, `DB_PASSWORD` and separate `DB_APP_USER`, `DB_APP_PASSWORD` for `npm run database:setup`. For API and worker processes, set `DB_USER` and `DB_PASSWORD` to the restricted application login. Provide `DB_HOST` and `DB_NAME` for both. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535. The Docker image defaults to `NODE_ENV=production`. Local Compose defaults to `development` for the simulated billers. To run Compose in production mode, set `NODE_ENV=production` and provide a private `TOPUPNET_CALLBACK_SECRET`. Invalid configuration stops startup.
 
 ### Health check
 
@@ -144,21 +146,21 @@ This example uses the default `PORT=3000`; adjust it if overridden. The endpoint
 
 ### Database migrations
 
-Schema synchronization and per-process startup migrations are disabled. Compose runs migrations once through the dedicated `migrate` service. Add further business tables after ER approval.
-
-Create a migration locally after installing development dependencies:
+Compose runs `npm run database:setup` once before the API and workers start. Schema synchronization is disabled. To create a migration locally, install development dependencies and run
 
 ```bash
 npm run migration:create -- src/database/migrations/InitialSchema
 ```
 
-Implement the generated migration and rebuild the shared image:
+Implement the migration and rebuild the shared image.
 
 ```bash
 docker compose up --build -d
 ```
 
-`docker compose exec api npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run migration:run` with the appropriate database environment. Both the application and CLI share the connection options; migration commands load compiled files from `dist/database/`.
+`docker compose run --rm migrate npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run database:setup` with schema-owner credentials (including permission to create the dedicated application login) and the separate application credentials. The setup command runs migrations and re-applies grants for all current tables. Migration commands load compiled files from `dist/database/`.
+
+The application role has only SELECT and INSERT on `ledger_entries` and `audit_records`; it cannot edit, delete or truncate retained financial history or alter those tables. The owner role performs schema changes. The application role must have no role memberships or ownership of the schema and cannot use the owner's password. A test runs the actual wallet and audit services through a separate PostgreSQL login and checks the forbidden operations.
 
 ### Broker draft and outage test
 
@@ -288,6 +290,155 @@ With `DB_*` pointing to a PostgreSQL test database where the test user can creat
 
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
 
+The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, the unit suite with domain coverage, `npm run database:setup`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database whose fixture owner can create schemas and roles.
+
+### Domain coverage
+
+Run `npm run test:cov` to run the unit suite and check domain line coverage. The minimum is **70%** across the configured files. The report includes every module's `domain/` files, the framework-independent fraud handlers, and the shared exact-money and Cairo-calendar helpers. The explicit scope includes files that no unit test loads. Tests, HTTP and database adapters, and application wiring are excluded.
+
+The terminal shows the coverage breakdown. Open `coverage/index.html` for the HTML report or read `coverage/coverage-summary.json` for exact counts. The **domain-coverage** artifact on the Actions run contains both reports and the command log, including on test or threshold failure when the job reaches the coverage step.
+
+- **Runtime and tooling:** use Node.js **24.11.0**, install dependencies with **npm**, and commit `package-lock.json` for reproducible installs.
+- **Database schema:** use **TypeORM migrations**, checked into Git; do not rely on automatic schema synchronization.
+- **Testing framework:** Vitest. NestJS often scaffolds Jest by default, so the project should explicitly configure Vitest rather than assuming the generated test setup already uses it.
+- **Phase 1 target:** GitHub Actions builds, lints, and runs at least one test **on every push**.
+- **Later:** extend CI with image builds and the required local deployment checks.
+- **Phase 2 quality goals:** at least **70% domain-logic line coverage**, and automated tests for all **eight hard cases** in the brief.
+- **Release tags:** `phase-1` and `final`. The lecturer grades the repository content **at the relevant tag**, not commits added afterward.
+
+Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
+
+
+## Pattern-to-folder table
+
+| Pattern | Problem solved | Implementation folders |
+|---|---|---|
+| [Observer](docs/design/observer.md) | Deliver committed payment outcomes to Notifications while keeping provider retries outside the payment transaction. | Publisher [`src/modules/payment-processing/`](src/modules/payment-processing/) · Subscriber [`src/modules/notifications/adapters/`](src/modules/notifications/adapters/) |
+| [Strategy](docs/design/strategy.md) | Select a configurable fee calculation while giving inquiry callers the same quote contract for every pricing rule. | [`src/modules/fees-commissions/`](src/modules/fees-commissions/) · [Fee TDD evidence](docs/fee-tdd-evidence.md) |
+
+## Project documents
+
+- **Primary source:** *PayLink Year Work Project - Student Brief* (provided by the professor).
+- **Team execution plan:** *PayLink_Phase1_Task_Plan* (work allocation and internal deadlines).
+- **Requirements:** [`docs/requirements.md`](docs/requirements.md) — to be completed in Phase 1.
+- **Designs:** [`docs/design/`](docs/design/) — source diagrams.
+- **AI log:** [`docs/prompt-log.md`](docs/prompt-log.md) — team-owned.
+- **Project baseline:** [`docs/project-baseline.md`](docs/project-baseline.md).
+
+---
+
+*PayLink is an academic project. All billers and payment flows use simulated integrations; this is not a production payment platform.*
+
+## Phase 2 status
+
+Implemented in the Phase 2 stack (293 unit tests, 46 e2e tests against Postgres, 87.8% statement coverage at time of writing; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
+
+- **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
+- **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
+- **Notifications:** Observer-based delivery with PostgreSQL retry queue and attempt history.
+- **Reconciliation:** daily settlement import/report with replay safety and Unknown resolution.
+
+Design notes: [ADR — idempotency and hold/release](docs/adr-idempotency-hold-release.md) · [How a payment moves (one page)](docs/payment-flow-one-page.md) · [Agent commission & settlement](docs/agent-commission-settlement.md) · [Pattern notes — State & Command](docs/pattern-notes-state-command.md).
+
+### Running the tests
+
+```bash
+npm ci
+npm run lint:check
+npm run build
+npm run test:ci        # unit tests, no database needed
+npm run test:cov       # unit coverage
+```
+
+End-to-end tests need PostgreSQL. Point `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` at a test database where the user can create schemas (CI provides one automatically), then:
+
+```bash
+npm run migration:run
+npm run test:e2e
+```
+
+### Hard-case coverage
+
+| Case | Scenario | Spec |
+| --- | --- | --- |
+| HC1 | Duplicate request / concurrent double-tap / different payload 409 | [`test/hard-cases-hc1-hc2.e2e-spec.ts`](test/hard-cases-hc1-hc2.e2e-spec.ts), [`test/idempotency.e2e-spec.ts`](test/idempotency.e2e-spec.ts) |
+| HC2 | Biller timeout → Unknown, hold kept, 202, re-query +1/+5/+15 | [`test/hard-cases-hc1-hc2.e2e-spec.ts`](test/hard-cases-hc1-hc2.e2e-spec.ts) |
+| HC3 | AquaCo refusal → Failed → Refunded, mapped SMS reason | [`test/hard-cases-hc3-hc4-hc6.e2e-spec.ts`](test/hard-cases-hc3-hc4-hc6.e2e-spec.ts) |
+| HC4 | Concurrent wallet payments, never negative | [`test/hard-cases-hc3-hc4-hc6.e2e-spec.ts`](test/hard-cases-hc3-hc4-hc6.e2e-spec.ts) |
+| HC5 | SMS outage never undoes a Completed payment | [`test/payment-hard-cases.e2e-spec.ts`](test/payment-hard-cases.e2e-spec.ts) |
+| HC6 | TopUpNet accepted/success/duplicate/conflicting callbacks | [`test/hard-cases-hc3-hc4-hc6.e2e-spec.ts`](test/hard-cases-hc3-hc4-hc6.e2e-spec.ts) |
+| HC7 | Settlement lists a Failed payment — flagged, state unchanged | [`test/payment-hard-cases.e2e-spec.ts`](test/payment-hard-cases.e2e-spec.ts), [`test/reconciliation.e2e-spec.ts`](test/reconciliation.e2e-spec.ts) |
+| HC8 | New biller by adapter + configuration only | [`test/hard-case-hc8.e2e-spec.ts`](test/hard-case-hc8.e2e-spec.ts) |
+
+### Known gaps
+
+- **Port bindings:** wallet/ledger, fraud, catalog, fees, customer directory and audit ports bind explicit `NotConfigured` adapters (HTTP 501) until teammates' modules merge and bind — no fake money movement.
+- **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
+- **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
+- **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
+- **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
+
+## Repository guide
+
+This is the **intended** layout; some files will appear as team members complete their Phase 1 tasks.
+
+```text
+.
+├── README.md                    # You are here
+├── Dockerfile                   # Application container (Phase 1)
+├── docker-compose.yml           # Start application + database
+├── .env.example                 # Safe local configuration template
+├── package.json                 # npm scripts and dependencies
+├── package-lock.json            # npm lockfile for reproducible installs
+├── .github/
+│   ├── workflows/
+│   │   └── ci.yml               # Build, lint, and test
+│   └── pull_request_template.md # PR review checklist (recommended)
+├── docs/
+│   ├── requirements.md          # User stories, NFRs, and ambiguities
+│   ├── project-baseline.md      # Shared decisions and vocabulary (team-approved draft)
+│   ├── prompt-log.md            # Required AI usage log
+│   ├── design/                  # Source diagrams, not screenshots
+│   └── adr/                     # Architecture decisions (later phase)
+├── src/
+│   ├── app.module.ts             # Composition root
+│   ├── app.controller.ts         # Minimal application route
+│   ├── health/                   # Database readiness endpoint
+│   ├── common/                   # Shared types and framework-neutral helpers
+│   ├── config/                   # Environment validation
+│   ├── modules/
+│   │   ├── accounts-wallet/      # Accounts, wallets and ledger
+│   │   ├── biller-catalog/       # Biller and service configuration
+│   │   ├── payment-processing/   # Payment state machine and orchestration
+│   │   ├── biller-integration/   # Biller gateway and protocol adapters
+│   │   ├── fees-commissions/     # Fee and commission rules
+│   │   ├── fraud-checks/         # Limits, velocity and account blocks
+│   │   ├── notifications/        # SMS, email and push delivery
+│   │   ├── reconciliation/       # Settlement comparison and resolution
+│   │   └── audit/                # Immutable monetary and admin audit trail
+│   └── database/
+│       ├── data-source.ts        # Shared application/CLI connection
+│       ├── options.ts            # Shared connection options
+│       └── migrations/           # Versioned PostgreSQL migrations
+├── test/                        # Optional integration / end-to-end tests
+└── vitest.config.*              # Vitest configuration (when added)
+```
+
+### Design artifacts
+
+Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequence diagrams** (pay a bill and refund a failed payment), **payment state diagram**, and **ER diagram**. These must be stored as **PlantUML source files (`.puml`)** under `docs/design/`.
+
+The ER design includes a [detailed relational model](docs/design/er-diagram.puml), an [entity relationship overview](docs/design/er-overview.puml), and [mapping and validation notes](docs/design/er-design.md), including discrepancies found in the source documents.
+
+## CI, tests, and releases
+
+With `DB_*` pointing to a PostgreSQL test database where the test user can create schemas, run the [HC5 and HC7 suite](test/payment-hard-cases.e2e-spec.ts) independently with `npm run test:e2e -- payment-hard-cases`. The full CI suite also discovers these cases.
+
+- **HC5** checks that a simulated payment stays Completed through four failed SMS attempts. The test publishes the outcome after the settlement transaction commits because the payment simulator does not yet publish events itself. Email and push succeed independently.
+- **HC7** checks the saved support report and payment history after importing and replaying a settlement that lists a Failed payment. It covers both an exact amount and a one-piaster mismatch.
+
+Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
+
 The GitHub Actions workflow runs dependency installation, `npm run lint:check`, `npm run build`, `npm run test:ci`, `npm run migration:run`, and `npm run test:e2e` on pushes and pull requests. It provides an isolated PostgreSQL service. Unit tests do not need a database; integration tests require the `DB_*` settings for a reachable test database and check health, connection loss/recovery, and shutdown.
 
 - **Runtime and tooling:** use Node.js **24.11.0**, install dependencies with **npm**, and commit `package-lock.json` for reproducible installs.
@@ -315,6 +466,7 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 - **Designs:** [`docs/design/`](docs/design/) — source diagrams.
 - **AI log:** [`docs/prompt-log.md`](docs/prompt-log.md) — team-owned.
 - **Project baseline:** [`docs/project-baseline.md`](docs/project-baseline.md).
+- **Phase 2 evidence:** [`docs/tdd-evidence.md`](docs/tdd-evidence.md), [`docs/gate-checklist.md`](docs/gate-checklist.md), [`docs/adr-idempotency-hold-release.md`](docs/adr-idempotency-hold-release.md), [`docs/payment-flow-one-page.md`](docs/payment-flow-one-page.md), [`docs/agent-commission-settlement.md`](docs/agent-commission-settlement.md), [`docs/pattern-notes-state-command.md`](docs/pattern-notes-state-command.md).
 
 ---
 

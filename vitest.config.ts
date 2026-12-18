@@ -8,5 +8,17 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.spec.ts'],
+    coverage: {
+      provider: 'v8',
+      include: [
+        'src/modules/**/domain/**/*.ts',
+        'src/modules/fraud-checks/handlers/**/*.ts',
+        'src/common/{money,cairo-date}.ts',
+      ],
+      exclude: ['**/*.spec.ts', '**/*.test.ts', '**/*.e2e-spec.ts', '**/*.d.ts'],
+      reporter: ['text', 'html', 'json-summary'],
+      reportOnFailure: true,
+      thresholds: { lines: 70 },
+    },
   },
 });

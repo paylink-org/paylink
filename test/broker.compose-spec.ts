@@ -5,6 +5,8 @@ const project = 'paylink-test-' + randomUUID();
 const env = {
   ...process.env,
   PORT: process.env.BROKER_TEST_PORT ?? '35439',
+  NODE_ENV: 'production',
+  TOPUPNET_CALLBACK_SECRET: randomUUID(),
   DB_NAME: 'paylink_test',
   DB_USER: 'paylink',
   DB_PASSWORD: 'test-only',

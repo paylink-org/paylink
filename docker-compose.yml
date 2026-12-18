@@ -1,10 +1,12 @@
 x-environment: &environment
+  NODE_ENV: ${NODE_ENV:-development}
   DB_HOST: postgres
   DB_PORT: 5432
   DB_NAME: ${DB_NAME:-paylink}
-  DB_USER: ${DB_USER:-paylink}
-  DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
+  DB_USER: ${DB_APP_USER:-paylink_app}
+  DB_PASSWORD: ${DB_APP_PASSWORD:-change-me-app-local-only}
   REDIS_HOST: redis
+  TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
 
 x-runtime: &runtime
   image: ${COMPOSE_PROJECT_NAME}-api
@@ -21,10 +23,41 @@ services:
     build: .
     environment:
       <<: *environment
-      PORT: ${PORT:-3000}
       PAYLINK_ROLE: api
+      PORT: ${PORT:-3000}
+      NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
+      FEE_FIXED_MINOR: ${FEE_FIXED_MINOR:-}
+      FEE_MOBILE_RATE_BPS: ${FEE_MOBILE_RATE_BPS:-}
+      FEE_MOBILE_MIN_MINOR: ${FEE_MOBILE_MIN_MINOR:-}
+      FEE_INTERNET_THRESHOLD_MINOR: ${FEE_INTERNET_THRESHOLD_MINOR:-}
+      FEE_INTERNET_LOW_MINOR: ${FEE_INTERNET_LOW_MINOR:-}
+      FEE_INTERNET_HIGH_MINOR: ${FEE_INTERNET_HIGH_MINOR:-}
+      FEE_COMMISSION_RATE_BPS: ${FEE_COMMISSION_RATE_BPS:-}
+      FEE_PROMOTION_BILLER_CODE: ${FEE_PROMOTION_BILLER_CODE:-}
+      FEE_PROMOTION_STARTS_ON: ${FEE_PROMOTION_STARTS_ON:-}
+      FEE_PROMOTION_ENDS_ON: ${FEE_PROMOTION_ENDS_ON:-}
+      FRAUD_MIN_AMOUNT_MINOR: ${FRAUD_MIN_AMOUNT_MINOR:-}
+      FRAUD_MAX_AMOUNT_MINOR: ${FRAUD_MAX_AMOUNT_MINOR:-}
+      FRAUD_DAILY_LIMIT_BASIC_MINOR: ${FRAUD_DAILY_LIMIT_BASIC_MINOR:-}
+      FRAUD_DAILY_LIMIT_VERIFIED_MINOR: ${FRAUD_DAILY_LIMIT_VERIFIED_MINOR:-}
+      ELECTROCO_URL: http://mock-billers:${ELECTROCO_PORT:-4101}
+      ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+      AQUACO_URL: http://mock-billers:${AQUACO_PORT:-4102}
+      TOPUPNET_URL: http://mock-billers:${TOPUPNET_PORT:-4103}
+      TOPUPNET_CALLBACK_URL: http://api:${PORT:-3000}/callbacks/topupnet
+      SUPPORT_AUTH_MODE: ${SUPPORT_AUTH_MODE:-disabled}
+      UNKNOWN_REQUERY_POLL_MS: ${UNKNOWN_REQUERY_POLL_MS:-30000}
+      AGENT_COMMISSION_PERCENT: ${AGENT_COMMISSION_PERCENT:-40}
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      mock-billers:
+        condition: service_started
     healthcheck:
       test:
         - CMD
@@ -41,11 +74,48 @@ services:
   migrate:
     image: ${COMPOSE_PROJECT_NAME}-api
     pull_policy: never
-    environment: *environment
-    command: ["npm", "run", "migration:run"]
+    command: ["npm", "run", "database:setup"]
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-paylink}
+      DB_USER: ${DB_USER:-paylink}
+      DB_PASSWORD: ${DB_PASSWORD:-change-me-local-only}
+      DB_APP_USER: ${DB_APP_USER:-paylink_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:-change-me-app-local-only}
+      FEE_FIXED_MINOR: ${FEE_FIXED_MINOR:-}
+      FEE_MOBILE_RATE_BPS: ${FEE_MOBILE_RATE_BPS:-}
+      FEE_MOBILE_MIN_MINOR: ${FEE_MOBILE_MIN_MINOR:-}
+      FEE_INTERNET_THRESHOLD_MINOR: ${FEE_INTERNET_THRESHOLD_MINOR:-}
+      FEE_INTERNET_LOW_MINOR: ${FEE_INTERNET_LOW_MINOR:-}
+      FEE_INTERNET_HIGH_MINOR: ${FEE_INTERNET_HIGH_MINOR:-}
+      FEE_COMMISSION_RATE_BPS: ${FEE_COMMISSION_RATE_BPS:-}
+      FEE_PROMOTION_BILLER_CODE: ${FEE_PROMOTION_BILLER_CODE:-}
+      FEE_PROMOTION_STARTS_ON: ${FEE_PROMOTION_STARTS_ON:-}
+      FEE_PROMOTION_ENDS_ON: ${FEE_PROMOTION_ENDS_ON:-}
+      FRAUD_MIN_AMOUNT_MINOR: ${FRAUD_MIN_AMOUNT_MINOR:-}
+      FRAUD_MAX_AMOUNT_MINOR: ${FRAUD_MAX_AMOUNT_MINOR:-}
+      FRAUD_DAILY_LIMIT_BASIC_MINOR: ${FRAUD_DAILY_LIMIT_BASIC_MINOR:-}
+      FRAUD_DAILY_LIMIT_VERIFIED_MINOR: ${FRAUD_DAILY_LIMIT_VERIFIED_MINOR:-}
     depends_on:
       postgres:
         condition: service_healthy
+
+  mock-billers:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: never
+    command: ["node", "dist/mock-billers/main.js"]
+    environment:
+      ELECTROCO_PORT: ${ELECTROCO_PORT:-4101}
+      AQUACO_PORT: ${AQUACO_PORT:-4102}
+      TOPUPNET_PORT: ${TOPUPNET_PORT:-4103}
+      ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
+    ports:
+      - "127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}"
+      - "127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}"
+      - "127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}"
 
   notifications:
     <<: *runtime
