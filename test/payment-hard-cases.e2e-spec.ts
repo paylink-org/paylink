@@ -58,15 +58,17 @@ async function scenario(
     businessDate: '2026-12-15',
   };
   await db.query(
-    `
- INSERT INTO payments(reference,customer_id,biller_code,biller_reference,
+    `INSERT INTO payments(reference,customer_id,biller_code,biller_reference,
    amount_minor,fee_minor,total_minor,state,created_at)
- VALUES ($1,'cust-1',$2,$3,2500,100,2600,$4,'2026-12-15T12:00:00Z');
- INSERT INTO payment_transitions(reference,from_state,to_state,cause,occurred_at) VALUES
+ VALUES ($1,'cust-1',$2,$3,2500,100,2600,$4,'2026-12-15T12:00:00Z')`,
+    [paymentReference, scope.billerCode, providerReference, state],
+  );
+  await db.query(
+    `INSERT INTO payment_transitions(reference,from_state,to_state,cause,occurred_at) VALUES
  ($1,'Initiated','FundsHeld','hold',now()),
  ($1,'FundsHeld','SentToBiller','sent',now()),
- ($1,'SentToBiller',$4,'seed',now())`,
-    [paymentReference, scope.billerCode, providerReference, state],
+ ($1,'SentToBiller',$2,'seed',now())`,
+    [paymentReference, state],
   );
   const file = JSON.stringify({
     ...scope,
