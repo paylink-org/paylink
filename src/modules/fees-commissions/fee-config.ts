@@ -77,13 +77,22 @@ export function loadFeeConfiguration(
     throw new Error('FEE_COMMISSION_RATE_BPS must not exceed 10000 (100%)');
   }
 
+  const mobileRateBasisPoints = nonNegativeInteger(
+    env,
+    'FEE_MOBILE_RATE_BPS',
+    150n,
+  );
+  if (mobileRateBasisPoints > BASIS_POINTS_PER_UNIT) {
+    throw new Error('FEE_MOBILE_RATE_BPS must not exceed 10000 (100%)');
+  }
+
   return {
     rules: {
       electricity: { kind: 'fixed', amountMinor: fixedFee },
       water: { kind: 'fixed', amountMinor: fixedFee },
       'mobile-top-up': {
         kind: 'percentage',
-        rateBasisPoints: nonNegativeInteger(env, 'FEE_MOBILE_RATE_BPS', 150n),
+        rateBasisPoints: mobileRateBasisPoints,
         minimumMinor: nonNegativeInteger(env, 'FEE_MOBILE_MIN_MINOR', 100n),
       },
       internet: {

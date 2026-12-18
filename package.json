@@ -20,6 +20,7 @@
     "reconcile": "node --env-file-if-exists=.env dist/modules/reconciliation/adapters/reconcile.cli.js",
     "notifications:status": "node --env-file-if-exists=.env dist/modules/notifications/adapters/status.cli.js",
     "migration:run": "node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js",
+    "database:setup": "npm run migration:run && node --env-file-if-exists=.env dist/database/application-role.cli.js",
     "migration:revert": "node --env-file-if-exists=.env node_modules/typeorm/cli.js migration:revert -d dist/database/data-source.js",
     "lint": "npm run lint:check",
     "lint:check": "eslint . --max-warnings=0",

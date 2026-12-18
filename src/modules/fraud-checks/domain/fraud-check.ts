@@ -61,6 +61,10 @@ export interface DailyTotalsReader {
   totalForCairoDay(customerId: string, now: Date): Promise<bigint>;
 }
 
+export interface AttemptLog {
+  record(customerId: string, at: Date): Promise<void>;
+  countSince(customerId: string, since: Date): Promise<number>;
+}
 /**
  * Velocity usage with reserve/release semantics.
  *

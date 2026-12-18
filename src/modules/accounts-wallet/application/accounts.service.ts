@@ -227,4 +227,61 @@ export class AccountsService {
       return { ...status, verificationLevel: 'verified' };
     });
   }
+
+  /** Support owns the HTTP command; this account operation writes its audit atomically. */
+  async setCustomerBlocked(
+    customerId: string,
+    actorId: string,
+    blocked: boolean,
+    reason?: string,
+    tx?: EntityManager,
+  ): Promise<CustomerStatus> {
+    if (typeof blocked !== 'boolean') {
+      throw new BadRequestException('Blocked must be a boolean');
+    }
+    if (typeof reason !== 'string' && reason !== undefined) {
+      throw new BadRequestException('Reason must be a string');
+    }
+    const effectiveReason =
+      reason?.trim() || (blocked ? '' : 'Unblocked by support');
+    if (!effectiveReason)
+      throw new BadRequestException('A block reason is required');
+
+    const operation = async (manager: EntityManager) => {
+      const actor = await this.requireActor(actorId, manager);
+      if (actor.role !== 'support') {
+        throw new ForbiddenException(
+          'Only support can block or unblock customers',
+        );
+      }
+      requirePermission(actor, 'account.block');
+      await this.lockCustomerForPayment(customerId, manager);
+      const previous = await this.getAccount(customerId, manager);
+      await this.accounts.setBlocked(manager, customerId, blocked);
+      await this.audit.append(
+        {
+          actorId: actor.id,
+          action: blocked ? 'BlockCustomer' : 'UnblockCustomer',
+          entityType: 'account',
+          entityId: customerId,
+          reason: effectiveReason,
+          oldValue: {
+            blocked: previous.blocked,
+            blockedUntil: previous.blockedUntil,
+          },
+          newValue: { blocked, blockedUntil: null },
+        },
+        manager,
+      );
+      return this.customerStatus(customerId, new Date(), manager);
+    };
+
+    if (tx) {
+      if (!tx.queryRunner?.isTransactionActive) {
+        throw new Error('An active transaction is required');
+      }
+      return tx.transaction(operation);
+    }
+    return this.db.transaction('READ COMMITTED', operation);
+  }
 }

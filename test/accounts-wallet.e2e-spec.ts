@@ -10,6 +10,7 @@ import { validateEnvironment } from '../src/config/environment.js';
 import { databaseOptions } from '../src/database/options.js';
 import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/1797548400000-AccountsWalletLedger.js';
 import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
+import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
 import { AccountsWalletModule } from '../src/modules/accounts-wallet/accounts-wallet.module.js';
 import { PostgresWalletStore } from '../src/modules/accounts-wallet/adapters/postgres-wallet-store.js';
 import {
@@ -32,6 +33,7 @@ import { FeeCalculator } from '../src/modules/fees-commissions/domain/fee-calcul
 const schema = 'wallet_' + randomUUID().replaceAll('-', '');
 const migration = new AccountsWalletLedger1797548400000();
 const rulesMigration = new RuntimeRules1797548500000();
+const auditMigration = new AuditIntegrity1797548600000();
 const originalQuote = {
   amountMinor: 35000n,
   feeMinor: 250n,
@@ -124,6 +126,7 @@ beforeAll(async () => {
   try {
     await migration.up(runner);
     await rulesMigration.up(runner);
+    await auditMigration.up(runner);
     migrated = true;
   } finally {
     await runner.release();
@@ -138,6 +141,7 @@ afterAll(async () => {
     if (migrated) {
       const runner = db.createQueryRunner();
       try {
+        await auditMigration.down(runner);
         await rulesMigration.down(runner);
         await migration.down(runner);
       } finally {

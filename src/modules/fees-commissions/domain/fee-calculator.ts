@@ -56,7 +56,13 @@ export class FeeCalculator {
     )
       ? new PromotionFee()
       : normalStrategy;
-    const feeMinor = strategy.feeFor(request.amountMinor);
+    // Cap after the strategy (percentage/minimum/fixed/tiered) has run:
+    // a fee must never exceed the bill amount itself.
+    const calculatedFee = strategy.feeFor(request.amountMinor);
+    const feeMinor =
+      calculatedFee > request.amountMinor
+        ? request.amountMinor
+        : calculatedFee;
     return {
       amountMinor: request.amountMinor,
       feeMinor,

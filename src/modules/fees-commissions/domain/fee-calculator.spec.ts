@@ -170,6 +170,37 @@ describe('FeeCalculator', () => {
     );
   });
 
+  it('caps the fee at the bill amount after the percentage/minimum calculation', async () => {
+    // Minimum fee (100) exceeds a 50-piaster bill.
+    const small = await calculator().calculateFee({
+      ruleKey: 'mobile-top-up',
+      billerCode: 'TOPUPNET',
+      amountMinor: 50n,
+      pricedAt: january,
+    });
+    assert.deepEqual(small, {
+      amountMinor: 50n,
+      feeMinor: 50n,
+      totalMinor: 100n,
+    });
+    // Fixed fee (250) exceeds a 100-piaster bill.
+    const fixed = await calculator().calculateFee({
+      ruleKey: 'electricity',
+      billerCode: 'ELECTROCO',
+      amountMinor: 100n,
+      pricedAt: january,
+    });
+    assert.equal(fixed.feeMinor, 100n);
+    assert.equal(fixed.totalMinor, 200n);
+  });
+
+  it('rejects a mobile fee rate above 100%', () => {
+    assert.throws(
+      () => loadFeeConfiguration({ FEE_MOBILE_RATE_BPS: '10001' }),
+      /10000/,
+    );
+  });
+
   it('rejects negative amounts', async () => {
     await assert.rejects(
       calculator().calculateFee({

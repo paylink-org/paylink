@@ -16,6 +16,17 @@ export class PostgresAccounts {
     );
   }
 
+  async setBlocked(
+    tx: EntityManager,
+    customerId: string,
+    blocked: boolean,
+  ): Promise<void> {
+    await tx.query(
+      'UPDATE accounts SET blocked=$2, blocked_until=NULL WHERE id=$1',
+      [customerId, blocked],
+    );
+  }
+
   async create(
     tx: EntityManager,
     role: BuiltInRole,
