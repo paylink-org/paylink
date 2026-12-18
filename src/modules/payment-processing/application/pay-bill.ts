@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import type {
   BillerGateway,
   BillerPaymentResult,
 } from '../../biller-integration/domain/biller.gateway.js';
+import { agentCommissionMinor } from '../domain/commission.js';
 import { PaymentLifecycle } from '../domain/payment-lifecycle.js';
 import {
   decimalToMinor,
@@ -55,6 +57,8 @@ export interface PayBillDeps {
   events: Pick<PaymentEvents, 'publishAfterCommit'>;
   /** Configured biller timeout (BILLER_TIMEOUT_MS); adapters enforce it. */
   billerTimeoutMs: number;
+  /** Agent commission % of fee (AGENT_COMMISSION_PERCENT, FR-17). */
+  agentCommissionPercent?: number;
   now?: () => Date;
   referenceFactory?: () => string;
 }
@@ -91,6 +95,7 @@ interface Priced {
 }
 
 export class PayBillService {
+  private readonly logger = new Logger(PayBillService.name);
   private readonly now: () => Date;
   private readonly referenceFactory: () => string;
 
@@ -154,17 +159,37 @@ export class PayBillService {
     return serializePayment(payment);
   }
 
-  /** Biller callback (TopUpNet): duplicate/conflicting callbacks are safe. */
+  /**
+   * Biller callback (TopUpNet): duplicate/conflicting callbacks are safe.
+   * When the callback carries a biller reference (phone/meter/bill id)
+   * and/or an amount, they must bind to the stored payment or the
+   * outcome is refused and support-flagged (no money moves).
+   */
   async handleBillerCallback(cmd: {
     reference: string;
     status: 'completed' | 'failed' | 'unknown' | 'accepted';
     reason?: string;
+    billerReference?: string;
+    amountMinor?: bigint;
   }): Promise<SettleResult> {
     const result: BillerPaymentResult =
       cmd.status === 'failed'
-        ? { status: 'failed', reason: cmd.reason ?? 'Biller refused payment' }
-        : { status: cmd.status, billerReference: cmd.reference };
-    return this.settleOutcome(cmd.reference, result, 'biller callback');
+        ? {
+            status: 'failed',
+            reason: cmd.reason ?? 'Biller refused payment',
+            amountMinor: cmd.amountMinor,
+          }
+        : {
+            status: cmd.status,
+            billerReference: cmd.billerReference ?? cmd.reference,
+            amountMinor: cmd.amountMinor,
+          };
+    return this.settleOutcome(cmd.reference, result, 'biller callback', {
+      binding: {
+        billerReference: cmd.billerReference,
+        amountMinor: cmd.amountMinor,
+      },
+    });
   }
 
   /**
@@ -176,11 +201,26 @@ export class PayBillService {
     reference: string,
     result: BillerPaymentResult,
     cause: string,
-    options: { countAsRequeryAttempt?: boolean; at?: Date } = {},
+    options: {
+      countAsRequeryAttempt?: boolean;
+      at?: Date;
+      /**
+       * Amount/biller-reference the outcome claims to settle (callback
+       * payload). When present they must equal the stored payment's, or
+       * the outcome is refused + flagged. Gateway results may also carry
+       * amountMinor, checked the same way.
+       */
+      binding?: { billerReference?: string; amountMinor?: bigint };
+    } = {},
   ): Promise<SettleResult> {
     const at = options.at ?? this.now();
     const existing = await this.deps.store.getByReference(reference);
     if (!existing) {
+      // US-23 AC4: callback for an unknown reference is rejected + logged.
+      this.logger.warn(
+        `Ignoring ${cause} for unknown payment reference ${reference}: ` +
+          `outcome ${result.status} rejected, no state change`,
+      );
       throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
     }
     const customer = await this.deps.customers
@@ -217,9 +257,91 @@ export class PayBillService {
         conflict,
       });
 
+      const requestedState =
+        result.status === 'completed'
+          ? PaymentState.Completed
+          : result.status === 'failed'
+            ? PaymentState.Failed
+            : result.status === 'unknown'
+              ? PaymentState.Unknown
+              : PaymentState.SentToBiller;
+
+      // Binding first: an outcome claiming a different amount or biller
+      // reference than the stored payment never settles it, whatever the
+      // state — refused, support-flagged, no money moves.
+      const claimedAmount = options.binding?.amountMinor ?? result.amountMinor;
+      const claimedReference = options.binding?.billerReference;
+      if (
+        (claimedAmount !== undefined &&
+          claimedAmount !== payment.amountMinor) ||
+        (claimedReference !== undefined &&
+          claimedReference !== payment.billerReference)
+      ) {
+        this.logger.warn(
+          `Refusing ${result.status} outcome for payment ${reference} via ` +
+            `${cause}: binding mismatch (claimed amount ` +
+            `${claimedAmount ?? 'n/a'} vs stored ${payment.amountMinor}, ` +
+            `claimed biller reference ${claimedReference ?? 'n/a'} vs ` +
+            `stored ${payment.billerReference}); state ${payment.state} ` +
+            `unchanged, flagged for support`,
+        );
+        lifecycle.flagConflictingOutcome(
+          requestedState,
+          `${cause}: ${result.status} outcome binding mismatch`,
+          at,
+          'binding',
+        );
+        await save();
+        return outcome(false, true);
+      }
+
+      // Terminal states are never overwritten by a later outcome
+      // (paid/unknown/accepted after Failed/Rejected/Refunded, failed/
+      // unknown after Completed): exact duplicates are no-ops, anything
+      // else is refused + support-flagged with no money movement.
+      const terminalStates: readonly PaymentState[] = [
+        PaymentState.Completed,
+        PaymentState.Failed,
+        PaymentState.Refunded,
+        PaymentState.Rejected,
+      ];
+      if (terminalStates.includes(payment.state)) {
+        const duplicate =
+          (result.status === 'completed' &&
+            payment.state === PaymentState.Completed) ||
+          (result.status === 'failed' &&
+            (payment.state === PaymentState.Failed ||
+              payment.state === PaymentState.Refunded));
+        if (duplicate) {
+          this.logger.warn(
+            `Ignoring duplicate ${result.status} outcome for payment ` +
+              `${reference} via ${cause}: already ${payment.state}`,
+          );
+          return outcome(true, false);
+        }
+        this.logger.warn(
+          `Ignoring conflicting ${result.status} outcome for payment ` +
+            `${reference} via ${cause}: terminal state ${payment.state} ` +
+            `unchanged, flagged for support`,
+        );
+        lifecycle.flagConflictingOutcome(
+          requestedState,
+          `${cause}: ${result.status} outcome after terminal ${payment.state}`,
+          at,
+        );
+        await save();
+        return outcome(false, true);
+      }
+
       switch (result.status) {
         case 'completed': {
           if (payment.state === PaymentState.Completed) {
+            // US-23 AC2: duplicate success ignored + logged, no second
+            // completion/fee/commission/notification.
+            this.logger.warn(
+              `Ignoring duplicate completed outcome for payment ` +
+                `${reference} via ${cause}: already Completed`,
+            );
             return outcome(true, false);
           }
           const transition = lifecycle.transition(
@@ -230,6 +352,11 @@ export class PayBillService {
           if (!transition.accepted) {
             // Late confirmation after Failed/Refunded (or too-early state):
             // refused + support-flagged by the lifecycle; no money moves.
+            this.logger.warn(
+              `Ignoring conflicting completed outcome for payment ` +
+                `${reference} via ${cause}: state ${payment.state} unchanged, ` +
+                `flagged for support`,
+            );
             await save();
             return outcome(false, true);
           }
@@ -240,10 +367,21 @@ export class PayBillService {
             feeMinor: payment.feeMinor,
           });
           if (payment.agentId && payment.commissionMinor > 0n) {
+            // Ledger entry is the wallet port's contract; idempotent
+            // per paymentReference, and this branch runs once under
+            // the row lock (duplicate settles return above).
             await this.deps.wallet.creditCommission(tx, {
               paymentReference: payment.reference,
               agentId: payment.agentId,
               commissionMinor: payment.commissionMinor,
+            });
+            await this.deps.audit.record(tx, {
+              actor: 'payment-orchestration',
+              action: 'agent.commission_credited',
+              paymentReference: payment.reference,
+              amountMinor: payment.commissionMinor,
+              reason: `commission for agent ${payment.agentId}`,
+              at,
             });
           }
           await this.deps.audit.record(tx, {
@@ -275,6 +413,10 @@ export class PayBillService {
             payment.state === PaymentState.Refunded ||
             payment.state === PaymentState.Failed
           ) {
+            this.logger.warn(
+              `Ignoring duplicate failed outcome for payment ` +
+                `${reference} via ${cause}: already ${payment.state}`,
+            );
             return outcome(true, false);
           }
           const transition = lifecycle.transition(
@@ -283,6 +425,13 @@ export class PayBillService {
             at,
           );
           if (!transition.accepted) {
+            // US-23 AC5: conflicting failed outcome after Completed is
+            // ignored, logged, and support-flagged by the lifecycle.
+            this.logger.warn(
+              `Ignoring conflicting failed outcome for payment ` +
+                `${reference} via ${cause}: state ${payment.state} unchanged, ` +
+                `flagged for support`,
+            );
             await save();
             return outcome(false, true);
           }
@@ -337,6 +486,13 @@ export class PayBillService {
             }
             return outcome(true, false);
           }
+          lifecycle.flagConflictingOutcome(
+            PaymentState.Unknown,
+            `${cause}: unknown outcome in state ${payment.state}`,
+            at,
+            'conflict',
+          );
+          await save();
           return outcome(false, true);
         }
         case 'accepted': {
@@ -345,7 +501,18 @@ export class PayBillService {
             await save();
             return outcome(false, false);
           }
-          return outcome(payment.state !== PaymentState.Unknown, false);
+          if (payment.state === PaymentState.Unknown) {
+            // Re-query still pending: no state change, not a conflict.
+            return outcome(false, false);
+          }
+          lifecycle.flagConflictingOutcome(
+            PaymentState.SentToBiller,
+            `${cause}: accepted outcome in state ${payment.state}`,
+            at,
+            'conflict',
+          );
+          await save();
+          return outcome(false, true);
         }
       }
     });
@@ -399,6 +566,20 @@ export class PayBillService {
     if (!customer) {
       throw new PayBillError('Customer not found', 404, 'CUSTOMER_NOT_FOUND');
     }
+    // Agent flow (FR-17): the agent must be a real account; limits and
+    // fraud below still use the CUSTOMER's verification level (US-32
+    // AC3), and the debit is always from the customer's wallet.
+    let agentBlocked = false;
+    if (cmd.agentId) {
+      const agent = await this.deps.customers.getCustomer(cmd.agentId);
+      if (!agent) {
+        throw new PayBillError('Agent not found', 404, 'AGENT_NOT_FOUND');
+      }
+      if (agent.role !== undefined && agent.role !== 'agent') {
+        throw new PayBillError('Account is not an agent', 422, 'NOT_AN_AGENT');
+      }
+      agentBlocked = agent.blocked;
+    }
     // HC2 guard: an active payment (FundsHeld/SentToBiller/Unknown) for
     // the same customer + biller + reference already owns this bill and
     // its hold. A retry under a NEW idempotency key returns that payment
@@ -413,7 +594,7 @@ export class PayBillService {
     if (activeBeforePricing) {
       return serializePayment(activeBeforePricing);
     }
-    const priced = await this.price(cmd, at);
+    const priced = await this.price(cmd, at, cmd.agentId);
     // Pricing may canonicalise biller code/reference (inquiry response);
     // re-check with the exact values that would be stored.
     const activeAfterPricing = await this.findActiveBill(
@@ -501,6 +682,21 @@ export class PayBillService {
             return payment;
           };
 
+          // Blocked-account check (FR-21): persisted Rejected outcome
+          // with a clear reason, no hold or charge. Applies to the
+          // customer and, in the agent flow, to the agent as well.
+          if (customer.blocked) {
+            return {
+              kind: 'created',
+              payment: await reject('account blocked'),
+            };
+          }
+          if (agentBlocked) {
+            return {
+              kind: 'created',
+              payment: await reject('agent account blocked'),
+            };
+          }
           const fraud = await this.deps.fraud.check({
             customerId: cmd.customerId,
             verificationLevel: customer.verificationLevel,
@@ -624,7 +820,11 @@ export class PayBillService {
     return this.deps.store.findActiveByBill(customerId, code, reference);
   }
 
-  private async price(cmd: InquiryCommand, at: Date): Promise<Priced> {
+  private async price(
+    cmd: InquiryCommand,
+    at: Date,
+    agentId?: string,
+  ): Promise<Priced> {
     if (!cmd.billerCode?.trim() || !cmd.billerReference?.trim()) {
       throw new PayBillError(
         'billerCode and billerReference are required',
@@ -729,7 +929,15 @@ export class PayBillService {
       billerReference,
       amountMinor,
       feeMinor: quote.feeMinor,
-      commissionMinor: quote.commissionMinor,
+      // Commission exists only in the agent flow and is derived from
+      // the fee at the configured percentage (US-32 AC4), never quoted
+      // by the fees module.
+      commissionMinor: agentId
+        ? agentCommissionMinor(
+            quote.feeMinor,
+            this.deps.agentCommissionPercent ?? 40,
+          )
+        : 0n,
       totalMinor: amountMinor + quote.feeMinor,
     };
   }
