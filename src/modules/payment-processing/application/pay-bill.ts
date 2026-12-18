@@ -658,6 +658,7 @@ export class PayBillService {
             cmd.customerId,
             priced.catalog.code,
             priced.billerReference,
+            tx,
           );
           if (activeInTx) {
             return { kind: 'existing', payment: activeInTx };
@@ -723,7 +724,7 @@ export class PayBillService {
               payment: await reject('agent account blocked'),
             };
           }
-          const fraud = await this.deps.fraud.check({
+          const fraud = await this.deps.fraud.check(tx, {
             customerId: cmd.customerId,
             verificationLevel: customer.verificationLevel,
             billerCode: priced.catalog.code,
@@ -842,13 +843,14 @@ export class PayBillService {
     customerId: string,
     billerCode: string | undefined,
     billerReference: string | undefined,
+    tx?: TxContext,
   ): Promise<PaymentRecord | null> {
     const code = billerCode?.trim();
     const reference = billerReference?.trim();
     if (!code || !reference) {
       return null;
     }
-    return this.deps.store.findActiveByBill(customerId, code, reference);
+    return this.deps.store.findActiveByBill(customerId, code, reference, tx);
   }
 
   private async price(
