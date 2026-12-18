@@ -103,7 +103,7 @@ beforeAll(async () => {
         .useValue({ check: async () => ({ allowed: true }) })
         .overrideProvider(FEE_QUOTE_PORT)
         .useValue({
-          quote: async () => ({ feeMinor: 250n, commissionMinor: 100n }),
+          quote: async () => ({ feeMinor: 250n }),
         })
         .overrideProvider(BILLER_CATALOG_PORT)
         .useValue({
@@ -128,6 +128,16 @@ beforeAll(async () => {
             pushTarget: 'push-1',
             email: 'customer@example.com',
             blocked: false,
+          }),
+          setBlocked: async (
+            _tx: unknown,
+            cmd: { accountId: string; blocked: boolean },
+          ) => ({
+            customerId: cmd.accountId,
+            verificationLevel: 'Basic',
+            phone: '01000000000',
+            pushTarget: 'push-1',
+            blocked: cmd.blocked,
           }),
         })
         .overrideProvider(AUDIT_PORT)

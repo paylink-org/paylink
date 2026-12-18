@@ -40,9 +40,22 @@ export function validateEnvironment(input: Record<string, unknown>) {
     return Number(value);
   }
 
+  function percent(name: string, fallback: number): number {
+    const value = input[name] ?? fallback;
+    if (!/^\d+$/.test(String(value)) || Number(value) > 100) {
+      throw new Error(`${name} must be an integer between 0 and 100`);
+    }
+    return Number(value);
+  }
+
   const electroCoVersion = text('ELECTROCO_API_VERSION', 'v1');
   if (!['v1', 'v2'].includes(electroCoVersion)) {
     throw new Error('ELECTROCO_API_VERSION must be v1 or v2');
+  }
+
+  const supportAuthMode = text('SUPPORT_AUTH_MODE', 'disabled');
+  if (!['disabled', 'header'].includes(supportAuthMode)) {
+    throw new Error('SUPPORT_AUTH_MODE must be disabled or header');
   }
 
   const nodeEnv = input.NODE_ENV ?? 'development';
@@ -60,6 +73,30 @@ export function validateEnvironment(input: Record<string, unknown>) {
       'NOTIFICATION_RETRY_INTERVAL_MS must be a positive 32-bit integer',
     );
   }
+  // Support routes stay disabled until a verified identity provider is
+  // bound. Header mode is a dev/test harness stub and must never run in
+  // production, where anyone could claim the support role by header.
+  if (supportAuthMode === 'header' && String(nodeEnv) === 'production') {
+    throw new Error(
+      'SUPPORT_AUTH_MODE=header is not allowed in production; bind a verified identity provider',
+    );
+  }
+
+  // TopUpNet callbacks settle/refund payments, so they must be
+  // HMAC-authenticated. A known dev secret is only acceptable locally.
+  const topUpNetCallbackSecret = text(
+    'TOPUPNET_CALLBACK_SECRET',
+    'topupnet-dev-secret',
+  );
+  if (
+    String(nodeEnv) === 'production' &&
+    topUpNetCallbackSecret === 'topupnet-dev-secret'
+  ) {
+    throw new Error(
+      'TOPUPNET_CALLBACK_SECRET must be set to a real secret in production',
+    );
+  }
+
   return {
     NOTIFICATION_RETRY_INTERVAL_MS: Number(interval),
     NODE_ENV: String(nodeEnv),
@@ -72,6 +109,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
     BILLER_TIMEOUT_MS: positiveInt('BILLER_TIMEOUT_MS', 10000),
     IDEMPOTENCY_TTL_MS: positiveInt('IDEMPOTENCY_TTL_MS', 86_400_000),
     UNKNOWN_REQUERY_POLL_MS: positiveInt('UNKNOWN_REQUERY_POLL_MS', 30_000),
+    AGENT_COMMISSION_PERCENT: percent('AGENT_COMMISSION_PERCENT', 40),
     ELECTROCO_URL: url('ELECTROCO_URL', 'http://localhost:4101'),
     ELECTROCO_API_VERSION: electroCoVersion as 'v1' | 'v2',
     ELECTROCO_SIGNING_SECRET: text(
@@ -84,6 +122,8 @@ export function validateEnvironment(input: Record<string, unknown>) {
       'TOPUPNET_CALLBACK_URL',
       'http://localhost:3000/callbacks/topupnet',
     ),
+    TOPUPNET_CALLBACK_SECRET: topUpNetCallbackSecret,
+    SUPPORT_AUTH_MODE: supportAuthMode as 'disabled' | 'header',
   };
 }
 

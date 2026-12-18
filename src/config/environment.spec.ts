@@ -15,6 +15,7 @@ it('uses defaults and converts configured ports to numbers', () => {
     NOTIFICATION_RETRY_INTERVAL_MS: 60000,
     IDEMPOTENCY_TTL_MS: 86_400_000,
     UNKNOWN_REQUERY_POLL_MS: 30_000,
+    AGENT_COMMISSION_PERCENT: 40,
   });
   expect(
     validateEnvironment({ ...valid, PORT: '4000', DB_PORT: '15432' }),
@@ -96,4 +97,55 @@ it('parses the idempotency TTL and rejects invalid values', () => {
       validateEnvironment({ ...valid, IDEMPOTENCY_TTL_MS: value }),
     ).toThrow('IDEMPOTENCY_TTL_MS must be');
   }
+});
+
+it('parses and bounds AGENT_COMMISSION_PERCENT (FR-17)', () => {
+  expect(
+    validateEnvironment({ ...valid, AGENT_COMMISSION_PERCENT: '25' })
+      .AGENT_COMMISSION_PERCENT,
+  ).toBe(25);
+  expect(
+    validateEnvironment({ ...valid, AGENT_COMMISSION_PERCENT: '0' })
+      .AGENT_COMMISSION_PERCENT,
+  ).toBe(0);
+  for (const value of ['101', '-1', '40.5', 'abc']) {
+    expect(() =>
+      validateEnvironment({ ...valid, AGENT_COMMISSION_PERCENT: value }),
+    ).toThrow('AGENT_COMMISSION_PERCENT must be');
+  }
+});
+
+it('support auth defaults to disabled; header mode is dev/test only', () => {
+  expect(validateEnvironment(valid).SUPPORT_AUTH_MODE).toBe('disabled');
+  expect(
+    validateEnvironment({ ...valid, SUPPORT_AUTH_MODE: 'header' })
+      .SUPPORT_AUTH_MODE,
+  ).toBe('header');
+  expect(() =>
+    validateEnvironment({
+      ...valid,
+      NODE_ENV: 'production',
+      SUPPORT_AUTH_MODE: 'header',
+      TOPUPNET_CALLBACK_SECRET: 'a-real-production-secret',
+    }),
+  ).toThrow('SUPPORT_AUTH_MODE=header is not allowed in production');
+  expect(() =>
+    validateEnvironment({ ...valid, SUPPORT_AUTH_MODE: 'trust-me' }),
+  ).toThrow('SUPPORT_AUTH_MODE must be');
+});
+
+it('TopUpNet callback secret: dev default locally, real secret in production', () => {
+  expect(validateEnvironment(valid).TOPUPNET_CALLBACK_SECRET).toBe(
+    'topupnet-dev-secret',
+  );
+  expect(() =>
+    validateEnvironment({ ...valid, NODE_ENV: 'production' }),
+  ).toThrow('TOPUPNET_CALLBACK_SECRET must be set');
+  expect(
+    validateEnvironment({
+      ...valid,
+      NODE_ENV: 'production',
+      TOPUPNET_CALLBACK_SECRET: 'a-real-production-secret',
+    }).TOPUPNET_CALLBACK_SECRET,
+  ).toBe('a-real-production-secret');
 });

@@ -11,6 +11,9 @@ export async function startPaymentTestApp(options?: {
 }) {
   const schema = 'payments_' + randomUUID().replaceAll('-', '');
   vi.stubEnv('PGOPTIONS', '-c search_path=' + schema);
+  // Known callback secret so e2e specs can sign TopUpNet callbacks the
+  // way the mock does; forged-callback tests sign with a different one.
+  vi.stubEnv('TOPUPNET_CALLBACK_SECRET', 'e2e-callback-secret');
   const { AppModule } = await import('../src/app.module.js');
   let builder = Test.createTestingModule({
     imports: [AppModule],

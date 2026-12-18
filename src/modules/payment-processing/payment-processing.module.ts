@@ -8,12 +8,15 @@ import { PostgresPaymentStore } from './adapters/postgres-payments.js';
 import { portBindingProviders } from './adapters/port-bindings.js';
 import { IdempotencyService } from './application/idempotency.js';
 import { PayBillService } from './application/pay-bill.js';
+import { SupportService } from './application/support.js';
 import {
   AUDIT_PORT,
   BILLER_CATALOG_PORT,
   CUSTOMER_DIRECTORY_PORT,
   FEE_QUOTE_PORT,
   FRAUD_CHECK_PORT,
+  LEDGER_QUERY_PORT,
+  NOTIFICATION_STATUS_PORT,
   PAYMENT_STORE,
   WALLET_PORT,
   type AuditPort,
@@ -21,16 +24,41 @@ import {
   type CustomerDirectoryPort,
   type FeeQuotePort,
   type FraudCheckPort,
+  type LedgerQueryPort,
+  type NotificationStatusPort,
   type WalletPort,
 } from './application/payment-ports.js';
 import { UnknownRequeryWorker } from './application/unknown-requery-worker.js';
 import { PaymentEvents } from './payment-events.js';
-import { PaymentsController } from './presentation/payments.controller.js';
+import {
+  PaymentsController,
+  TOPUPNET_CALLBACK_SECRET,
+} from './presentation/payments.controller.js';
+import {
+  createSupportIdentity,
+  SUPPORT_IDENTITY,
+  type SupportAuthMode,
+} from './presentation/support-identity.js';
 
 @Module({
   imports: [ConfigModule, BillerIntegrationModule],
   controllers: [PaymentsController],
   providers: [
+    {
+      provide: SUPPORT_IDENTITY,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        createSupportIdentity(
+          config.getOrThrow<SupportAuthMode>('SUPPORT_AUTH_MODE'),
+          config.getOrThrow<string>('NODE_ENV'),
+        ),
+    },
+    {
+      provide: TOPUPNET_CALLBACK_SECRET,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        config.getOrThrow<string>('TOPUPNET_CALLBACK_SECRET'),
+    },
     PaymentEvents,
     PostgresIdempotencyStore,
     PostgresPaymentStore,
@@ -84,7 +112,28 @@ import { PaymentsController } from './presentation/payments.controller.js';
           idempotency,
           events,
           billerTimeoutMs: config.getOrThrow<number>('BILLER_TIMEOUT_MS'),
+          agentCommissionPercent: config.getOrThrow<number>(
+            'AGENT_COMMISSION_PERCENT',
+          ),
         }),
+    },
+    {
+      provide: SupportService,
+      inject: [
+        PAYMENT_STORE,
+        CUSTOMER_DIRECTORY_PORT,
+        AUDIT_PORT,
+        LEDGER_QUERY_PORT,
+        NOTIFICATION_STATUS_PORT,
+      ],
+      useFactory: (
+        store: PostgresPaymentStore,
+        accounts: CustomerDirectoryPort,
+        audit: AuditPort,
+        ledger: LedgerQueryPort,
+        notifications: NotificationStatusPort,
+      ) =>
+        new SupportService({ store, accounts, audit, ledger, notifications }),
     },
     {
       provide: UnknownRequeryWorker,
@@ -109,6 +158,6 @@ import { PaymentsController } from './presentation/payments.controller.js';
         }),
     },
   ],
-  exports: [PaymentEvents, IdempotencyService, PayBillService],
+  exports: [PaymentEvents, IdempotencyService, PayBillService, SupportService],
 })
 export class PaymentProcessingModule {}
