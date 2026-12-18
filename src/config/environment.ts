@@ -53,6 +53,11 @@ export function validateEnvironment(input: Record<string, unknown>) {
     throw new Error('ELECTROCO_API_VERSION must be v1 or v2');
   }
 
+  const supportAuthMode = text('SUPPORT_AUTH_MODE', 'disabled');
+  if (!['disabled', 'header'].includes(supportAuthMode)) {
+    throw new Error('SUPPORT_AUTH_MODE must be disabled or header');
+  }
+
   const nodeEnv = input.NODE_ENV ?? 'development';
   if (!['development', 'test', 'production'].includes(String(nodeEnv))) {
     throw new Error('NODE_ENV must be development, test, or production');
@@ -68,6 +73,30 @@ export function validateEnvironment(input: Record<string, unknown>) {
       'NOTIFICATION_RETRY_INTERVAL_MS must be a positive 32-bit integer',
     );
   }
+  // Support routes stay disabled until a verified identity provider is
+  // bound. Header mode is a dev/test harness stub and must never run in
+  // production, where anyone could claim the support role by header.
+  if (supportAuthMode === 'header' && String(nodeEnv) === 'production') {
+    throw new Error(
+      'SUPPORT_AUTH_MODE=header is not allowed in production; bind a verified identity provider',
+    );
+  }
+
+  // TopUpNet callbacks settle/refund payments, so they must be
+  // HMAC-authenticated. A known dev secret is only acceptable locally.
+  const topUpNetCallbackSecret = text(
+    'TOPUPNET_CALLBACK_SECRET',
+    'topupnet-dev-secret',
+  );
+  if (
+    String(nodeEnv) === 'production' &&
+    topUpNetCallbackSecret === 'topupnet-dev-secret'
+  ) {
+    throw new Error(
+      'TOPUPNET_CALLBACK_SECRET must be set to a real secret in production',
+    );
+  }
+
   return {
     NOTIFICATION_RETRY_INTERVAL_MS: Number(interval),
     NODE_ENV: String(nodeEnv),
@@ -93,6 +122,8 @@ export function validateEnvironment(input: Record<string, unknown>) {
       'TOPUPNET_CALLBACK_URL',
       'http://localhost:3000/callbacks/topupnet',
     ),
+    TOPUPNET_CALLBACK_SECRET: topUpNetCallbackSecret,
+    SUPPORT_AUTH_MODE: supportAuthMode as 'disabled' | 'header',
   };
 }
 
