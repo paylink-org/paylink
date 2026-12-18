@@ -12,8 +12,9 @@ import {
 /**
  * Support operations (ClickUp #20): search a payment by reference with
  * full history (FR-20 / US-27) and block/unblock accounts (FR-21 /
- * US-28). Role enforcement lives at the controller boundary (x-role /
- * x-actor-id placeholder headers until auth lands); this service
+ * US-28). Role enforcement lives at the controller boundary via the
+ * SupportIdentity port (disabled until a verified provider binds); this
+ * service
  * assumes the caller is support and records the actor in audit.
  *
  * Ledger entries and notification delivery status come through query
