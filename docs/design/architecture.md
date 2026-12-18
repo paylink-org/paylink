@@ -31,6 +31,8 @@ See the [stack declaration](../../README.md#technology-stack) and the [requireme
 
 An audit port records money movements and administrative actions with actor, time, reason and reference. Monetary audit records are written with the corresponding ledger postings.
 
+The optional [admin daily totals report (FR-28)](admin-daily-totals.md) reads payment and ledger history by biller and Cairo calendar day, using the existing authorization and catalog contracts.
+
 ```text
 HTTP controllers and callback endpoints
              |
