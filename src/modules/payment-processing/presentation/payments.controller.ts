@@ -4,6 +4,7 @@ import {
   Get,
   Headers,
   Inject,
+  Logger,
   Param,
   Post,
   Req,
@@ -102,6 +103,8 @@ const supportHeaders = [
 @ApiTags('Payments')
 @Controller()
 export class PaymentsController {
+  private readonly logger = new Logger(PaymentsController.name);
+
   constructor(
     @Inject(PayBillService) private readonly payBill: PayBillService,
     @Inject(SupportService) private readonly support: SupportService,
@@ -425,6 +428,12 @@ export class PaymentsController {
         .json({ error: error.message, code: error.code });
       return;
     }
+    // Unexpected: log the real error (with stack) before masking it as a
+    // generic 500, so failures are diagnosable from server logs.
+    this.logger.error(
+      error instanceof Error ? error.message : String(error),
+      error instanceof Error ? error.stack : undefined,
+    );
     res.status(500).json({ error: 'internal error', code: 'INTERNAL_ERROR' });
   }
 }
