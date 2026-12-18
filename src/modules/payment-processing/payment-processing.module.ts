@@ -1,8 +1,6 @@
 import { Module } from '@nestjs/common';
-import { BullModule, getFlowProducerToken } from '@nestjs/bullmq';
-import type { FlowProducer } from 'bullmq';
+import { BullModule } from '@nestjs/bullmq';
 import { role } from '../../config/runtime.js';
-import { enqueueOutcome } from '../../broker/payment-jobs.js';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 
 import { BillerGatewayFactory } from '../biller-integration/adapters/biller-gateway.factory.js';
