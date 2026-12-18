@@ -28,7 +28,7 @@ export class BillerCatalogService {
   ) {}
 
   async create(actor: Actor, input: NewBiller, reason?: string) {
-    this.requireAdmin(actor);
+    this.requireCatalogWriter(actor);
     this.validate(input);
     if (await this.billers.findByCode(input.code)) {
       throw new ConflictException(`biller code ${input.code} already exists`);
@@ -52,7 +52,7 @@ export class BillerCatalogService {
     changes: BillerChanges,
     reason?: string,
   ) {
-    this.requireAdmin(actor);
+    this.requireCatalogWriter(actor);
     const old = await this.get(id);
     const updated: Biller = { ...old, ...changes };
     this.validate(updated);
@@ -78,7 +78,7 @@ export class BillerCatalogService {
   }
 
   async listAll(actor: Actor): Promise<Biller[]> {
-    this.requireAdmin(actor);
+    this.requireCatalogWriter(actor);
     return this.billers.findAll();
   }
 
@@ -98,7 +98,7 @@ export class BillerCatalogService {
     action: string,
     reason?: string,
   ) {
-    this.requireAdmin(actor);
+    this.requireCatalogWriter(actor);
     const old = await this.get(id);
     const updated: Biller = { ...old, status };
     await this.billers.save(updated);
@@ -112,9 +112,10 @@ export class BillerCatalogService {
     return biller;
   }
 
-  private requireAdmin(actor: Actor) {
-    if (actor.role !== 'admin') {
-      throw new ForbiddenException('admin access required');
+  /** Admin and support may manage the catalog; nobody else. */
+  private requireCatalogWriter(actor: Actor) {
+    if (actor.role !== 'admin' && actor.role !== 'support') {
+      throw new ForbiddenException('admin or support access required');
     }
   }
 

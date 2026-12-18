@@ -6,6 +6,7 @@ import { InMemoryBillerRepository } from './in-memory-biller.repository.js';
 
 const admin: Actor = { id: 'a1', role: 'admin' };
 const customer: Actor = { id: 'c1', role: 'customer' };
+const support: Actor = { id: 's1', role: 'support' };
 const input: NewBiller = {
   code: 'ELECTRO',
   name: 'ElectroCo',
@@ -32,10 +33,18 @@ describe('BillerCatalogService', () => {
     expect(await service.listActive()).toEqual([b]);
   });
 
-  it('denies non-admin create, edit, disable and admin listing', async () => {
+  it('support can create a biller', async () => {
+    const { service } = setup();
+    const b = await service.create(support, input);
+    expect(b.status).toBe('active');
+  });
+
+  it('denies non-admin/support create, edit, disable and admin listing', async () => {
     const { service } = setup();
     const b = await service.create(admin, input);
-    await expect(service.create(customer, input)).rejects.toThrow(/admin/);
+    await expect(service.create(customer, input)).rejects.toThrow(
+      /admin or support/,
+    );
     await expect(
       service.update(customer, b.id, { name: 'x' }),
     ).rejects.toThrow();

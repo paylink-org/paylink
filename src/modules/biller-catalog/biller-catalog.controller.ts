@@ -2,12 +2,17 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
+  Inject,
   Param,
   Patch,
   Post,
-  Req,
-  UnauthorizedException,
 } from '@nestjs/common';
+import {
+  ACTOR_IDENTITY,
+  DisabledActorIdentity,
+  type ActorIdentity,
+} from '../../common/actor-identity.js';
 import { BillerCatalogService } from './biller-catalog.service.js';
 import type { Actor, Biller } from './domain/biller.js';
 
@@ -30,15 +35,24 @@ function view(b: Biller) {
   };
 }
 
-// The authentication guard (owned by the team) must set request.user.
-function actorOf(req: { user?: Actor }): Actor {
-  if (!req.user) throw new UnauthorizedException();
-  return req.user;
+interface IdentityHeaders {
+  actorId: string | undefined;
+  role: string | undefined;
 }
 
 @Controller()
 export class BillerCatalogController {
-  constructor(private readonly catalog: BillerCatalogService) {}
+  constructor(
+    private readonly catalog: BillerCatalogService,
+    // Default fails closed if wiring is forgotten: header-only requests
+    // are denied until a verified identity provider is bound.
+    @Inject(ACTOR_IDENTITY)
+    private readonly identity: ActorIdentity = new DisabledActorIdentity(),
+  ) {}
+
+  private actorOf(headers: IdentityHeaders): Actor {
+    return this.identity.authenticate(headers);
+  }
 
   @Get('billers')
   async list() {
@@ -46,16 +60,25 @@ export class BillerCatalogController {
   }
 
   @Get('admin/billers')
-  async listAll(@Req() req: { user?: Actor }) {
-    return (await this.catalog.listAll(actorOf(req))).map(view);
+  async listAll(
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Headers('x-role') role: string | undefined,
+  ) {
+    return (await this.catalog.listAll(this.actorOf({ actorId, role }))).map(
+      view,
+    );
   }
 
   @Post('admin/billers')
-  async create(@Req() req: { user?: Actor }, @Body() dto: BillerDto) {
+  async create(
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Headers('x-role') role: string | undefined,
+    @Body() dto: BillerDto,
+  ) {
     const { reason, ...rest } = dto;
     return view(
       await this.catalog.create(
-        actorOf(req),
+        this.actorOf({ actorId, role }),
         {
           ...rest,
           minAmountMinor: BigInt(rest.minAmountMinor),
@@ -68,14 +91,15 @@ export class BillerCatalogController {
 
   @Patch('admin/billers/:id')
   async update(
-    @Req() req: { user?: Actor },
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Headers('x-role') role: string | undefined,
     @Param('id') id: string,
     @Body() dto: Partial<BillerDto>,
   ) {
     const { reason, minAmountMinor, maxAmountMinor, ...rest } = dto;
     return view(
       await this.catalog.update(
-        actorOf(req),
+        this.actorOf({ actorId, role }),
         id,
         {
           ...rest,
@@ -93,19 +117,33 @@ export class BillerCatalogController {
 
   @Post('admin/billers/:id/disable')
   async disable(
-    @Req() req: { user?: Actor },
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Headers('x-role') role: string | undefined,
     @Param('id') id: string,
     @Body() body: { reason?: string },
   ) {
-    return view(await this.catalog.disable(actorOf(req), id, body?.reason));
+    return view(
+      await this.catalog.disable(
+        this.actorOf({ actorId, role }),
+        id,
+        body?.reason,
+      ),
+    );
   }
 
   @Post('admin/billers/:id/enable')
   async enable(
-    @Req() req: { user?: Actor },
+    @Headers('x-actor-id') actorId: string | undefined,
+    @Headers('x-role') role: string | undefined,
     @Param('id') id: string,
     @Body() body: { reason?: string },
   ) {
-    return view(await this.catalog.enable(actorOf(req), id, body?.reason));
+    return view(
+      await this.catalog.enable(
+        this.actorOf({ actorId, role }),
+        id,
+        body?.reason,
+      ),
+    );
   }
 }
