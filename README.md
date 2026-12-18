@@ -274,7 +274,7 @@ npm run test:e2e
 
 - **Port bindings:** wallet/ledger, fraud, catalog, fees, customer directory and audit ports bind explicit `NotConfigured` adapters (HTTP 501) until teammates' modules merge and bind — no fake money movement.
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
-- **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
+- **Biller timeout: 10 seconds** — `BILLER_TIMEOUT_MS` defaults to 10000 (requirements pack).
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
 - **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
 
@@ -423,7 +423,7 @@ npm run test:e2e
 
 - **Port bindings:** wallet/ledger, fraud, catalog, fees, customer directory and audit ports bind explicit `NotConfigured` adapters (HTTP 501) until teammates' modules merge and bind — no fake money movement.
 - **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
-- **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
+- **Biller timeout: 10 seconds** — `BILLER_TIMEOUT_MS` defaults to 10000 (requirements pack).
 - **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
 - **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
 
