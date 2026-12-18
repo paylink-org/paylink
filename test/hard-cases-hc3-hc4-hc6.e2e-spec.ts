@@ -16,7 +16,11 @@ import {
   WALLET_PORT,
 } from '../src/modules/payment-processing/application/payment-ports.js';
 import { PaymentState } from '../src/modules/payment-processing/domain/payment-state.js';
-import { PaymentsController } from '../src/modules/payment-processing/presentation/payments.controller.js';
+import { signCanonicalBody } from '../src/common/hmac-signature.js';
+import {
+  PaymentsController,
+  TOPUPNET_CALLBACK_PATH,
+} from '../src/modules/payment-processing/presentation/payments.controller.js';
 import { startPaymentTestApp } from './payment-test-app.js';
 
 /**
@@ -597,10 +601,19 @@ describe('HC6 TopUpNet callbacks (US-23)', () => {
     return { request, result };
   }
 
-  async function callback(reference: string, status: string, reason?: string) {
+  // Secret stubbed in payment-test-app.ts; callbacks are signed exactly
+  // as the TopUpNet mock signs them.
+  async function callback(
+    reference: string,
+    status: string,
+    reason?: string,
+    secret = 'e2e-callback-secret',
+  ) {
+    const body = { paymentReference: reference, status, reason };
     const response = fakeResponse();
     await controller.topUpNetCallback(
-      { paymentReference: reference, status, reason },
+      body,
+      signCanonicalBody(secret, 'POST', TOPUPNET_CALLBACK_PATH, body),
       response as never,
     );
     return response;
@@ -664,6 +677,52 @@ describe('HC6 TopUpNet callbacks (US-23)', () => {
       'SentToBiller',
       'Completed',
     ]);
+  });
+
+  it('HC6: forged callback rejected 401; payment, hold and ledger unchanged', async () => {
+    const { request, result } = await acceptedTopUp();
+    expect(result.state).toBe(PaymentState.SentToBiller);
+
+    // Attacker knows the reference but not the shared secret.
+    const forged = await callback(
+      result.reference,
+      'success',
+      undefined,
+      'attacker-secret',
+    );
+    expect(forged.statusCode).toBe(401);
+    expect(forged.body).toMatchObject({ code: 'INVALID_SIGNATURE' });
+
+    // Missing signature entirely.
+    const unsigned = fakeResponse();
+    await controller.topUpNetCallback(
+      { paymentReference: result.reference, status: 'failed' },
+      undefined,
+      unsigned as never,
+    );
+    expect(unsigned.statusCode).toBe(401);
+
+    // Nothing moved: still SentToBiller, hold intact, only the hold entry.
+    const [row] = await paymentsFor(request.customerId);
+    expect(row?.state).toBe('SentToBiller');
+    expect(account(request.customerId)).toEqual({
+      availableMinor: 4_750n,
+      heldMinor: 35_250n,
+    });
+    expect(ledgerKinds(result.reference)).toEqual(['hold']);
+    expect(wallet.captureHold).not.toHaveBeenCalled();
+    expect(wallet.releaseHold).not.toHaveBeenCalled();
+    expect(wallet.creditCommission).not.toHaveBeenCalled();
+    expect(await transitionsFor(result.reference)).toEqual([
+      'FundsHeld',
+      'SentToBiller',
+    ]);
+
+    // The genuine signed callback still settles afterwards.
+    const genuine = await callback(result.reference, 'success');
+    expect(genuine.statusCode).toBe(200);
+    expect(genuine.body).toMatchObject({ state: 'Completed' });
+    expect(wallet.captureHold).toHaveBeenCalledOnce();
   });
 
   it('HC6: conflicting failed after success ignored, logged, support-flagged; no money moves', async () => {
