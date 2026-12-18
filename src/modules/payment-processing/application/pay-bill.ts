@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import type {
   BillerGateway,
   BillerPaymentResult,
@@ -94,6 +95,7 @@ interface Priced {
 }
 
 export class PayBillService {
+  private readonly logger = new Logger(PayBillService.name);
   private readonly now: () => Date;
   private readonly referenceFactory: () => string;
 
@@ -184,6 +186,11 @@ export class PayBillService {
     const at = options.at ?? this.now();
     const existing = await this.deps.store.getByReference(reference);
     if (!existing) {
+      // US-23 AC4: callback for an unknown reference is rejected + logged.
+      this.logger.warn(
+        `Ignoring ${cause} for unknown payment reference ${reference}: ` +
+          `outcome ${result.status} rejected, no state change`,
+      );
       throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
     }
     const customer = await this.deps.customers
@@ -223,6 +230,12 @@ export class PayBillService {
       switch (result.status) {
         case 'completed': {
           if (payment.state === PaymentState.Completed) {
+            // US-23 AC2: duplicate success ignored + logged, no second
+            // completion/fee/commission/notification.
+            this.logger.warn(
+              `Ignoring duplicate completed outcome for payment ` +
+                `${reference} via ${cause}: already Completed`,
+            );
             return outcome(true, false);
           }
           const transition = lifecycle.transition(
@@ -233,6 +246,11 @@ export class PayBillService {
           if (!transition.accepted) {
             // Late confirmation after Failed/Refunded (or too-early state):
             // refused + support-flagged by the lifecycle; no money moves.
+            this.logger.warn(
+              `Ignoring conflicting completed outcome for payment ` +
+                `${reference} via ${cause}: state ${payment.state} unchanged, ` +
+                `flagged for support`,
+            );
             await save();
             return outcome(false, true);
           }
@@ -289,6 +307,10 @@ export class PayBillService {
             payment.state === PaymentState.Refunded ||
             payment.state === PaymentState.Failed
           ) {
+            this.logger.warn(
+              `Ignoring duplicate failed outcome for payment ` +
+                `${reference} via ${cause}: already ${payment.state}`,
+            );
             return outcome(true, false);
           }
           const transition = lifecycle.transition(
@@ -297,6 +319,13 @@ export class PayBillService {
             at,
           );
           if (!transition.accepted) {
+            // US-23 AC5: conflicting failed outcome after Completed is
+            // ignored, logged, and support-flagged by the lifecycle.
+            this.logger.warn(
+              `Ignoring conflicting failed outcome for payment ` +
+                `${reference} via ${cause}: state ${payment.state} unchanged, ` +
+                `flagged for support`,
+            );
             await save();
             return outcome(false, true);
           }

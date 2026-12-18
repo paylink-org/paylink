@@ -365,7 +365,8 @@ export class PostgresPaymentStore implements PaymentStore {
     );
     const supportFlags: PaymentSupportFlag[] = rejected.flatMap((attempt) =>
       attempt.support_flag === 'late_confirmation_after_failure' ||
-      attempt.support_flag === 'late_confirmation_after_refund'
+      attempt.support_flag === 'late_confirmation_after_refund' ||
+      attempt.support_flag === 'conflicting_outcome_after_completion'
         ? [
             {
               type: attempt.support_flag,

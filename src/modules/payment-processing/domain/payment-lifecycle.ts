@@ -28,6 +28,15 @@ export type PaymentSupportFlag =
       requestedState: PaymentState.Completed;
       cause: string;
       attemptedAt: Date;
+    }
+  | {
+      // HC6/US-23 AC5: a conflicting later outcome (e.g. TopUpNet
+      // "failed" callback after "success") is ignored and flagged.
+      type: 'conflicting_outcome_after_completion';
+      from: PaymentState.Completed;
+      requestedState: PaymentState.Failed;
+      cause: string;
+      attemptedAt: Date;
     };
 
 /**
@@ -230,27 +239,36 @@ export class PaymentLifecycle {
     this.rejected.push(attempt);
 
     if (
-      (from === PaymentState.Failed || from === PaymentState.Refunded) &&
-      to === PaymentState.Completed
+      ((from === PaymentState.Failed || from === PaymentState.Refunded) &&
+        to === PaymentState.Completed) ||
+      (from === PaymentState.Completed && to === PaymentState.Failed)
     ) {
-      // A biller confirmation arriving after failure/refund never moves the
+      // A biller outcome contradicting a terminal state never moves the
       // money by itself; it is flagged for support to resolve manually.
       const supportFlag: PaymentSupportFlag =
         from === PaymentState.Failed
           ? {
               type: 'late_confirmation_after_failure',
               from,
-              requestedState: to,
+              requestedState: PaymentState.Completed,
               cause,
               attemptedAt: new Date(occurredAt),
             }
-          : {
-              type: 'late_confirmation_after_refund',
-              from,
-              requestedState: to,
-              cause,
-              attemptedAt: new Date(occurredAt),
-            };
+          : from === PaymentState.Refunded
+            ? {
+                type: 'late_confirmation_after_refund',
+                from,
+                requestedState: PaymentState.Completed,
+                cause,
+                attemptedAt: new Date(occurredAt),
+              }
+            : {
+                type: 'conflicting_outcome_after_completion',
+                from: PaymentState.Completed,
+                requestedState: PaymentState.Failed,
+                cause,
+                attemptedAt: new Date(occurredAt),
+              };
       this.flags.push(supportFlag);
       return {
         accepted: false,
@@ -336,6 +354,19 @@ function restoreFlag(
     flag?.type === 'late_confirmation_after_refund' &&
     flag.from === PaymentState.Refunded &&
     flag.requestedState === PaymentState.Completed
+  ) {
+    return {
+      type: flag.type,
+      from: flag.from,
+      requestedState: flag.requestedState,
+      cause,
+      attemptedAt,
+    };
+  }
+  if (
+    flag?.type === 'conflicting_outcome_after_completion' &&
+    flag.from === PaymentState.Completed &&
+    flag.requestedState === PaymentState.Failed
   ) {
     return {
       type: flag.type,
