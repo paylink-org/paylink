@@ -25,12 +25,21 @@ import {
 } from './application/payment-ports.js';
 import { UnknownRequeryWorker } from './application/unknown-requery-worker.js';
 import { PaymentEvents } from './payment-events.js';
-import { PaymentsController } from './presentation/payments.controller.js';
+import {
+  PaymentsController,
+  TOPUPNET_CALLBACK_SECRET,
+} from './presentation/payments.controller.js';
 
 @Module({
   imports: [ConfigModule, BillerIntegrationModule],
   controllers: [PaymentsController],
   providers: [
+    {
+      provide: TOPUPNET_CALLBACK_SECRET,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        config.getOrThrow<string>('TOPUPNET_CALLBACK_SECRET'),
+    },
     PaymentEvents,
     PostgresIdempotencyStore,
     PostgresPaymentStore,
