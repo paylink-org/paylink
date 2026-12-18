@@ -63,6 +63,7 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: paylink-ci
       PAYLINK_IMAGE: paylink-api:${{ github.sha }}
+      NODE_ENV: development
       PORT: 3000
       ELECTROCO_PORT: 4101
       AQUACO_PORT: 4102
@@ -80,7 +81,7 @@ jobs:
           docker image inspect "$PAYLINK_IMAGE" --format '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
       - name: Start the demo stack
         run: docker compose up --detach --no-build --wait --wait-timeout 120
-      - name: Check deployment health and wallet persistence
+      - name: Check deployment health, wallet and broker delivery
         run: node scripts/deployment-smoke.mjs seed "$RUNNER_TEMP/paylink-smoke.json"
       - name: Deployment diagnostics
         if: ${{ always() }}

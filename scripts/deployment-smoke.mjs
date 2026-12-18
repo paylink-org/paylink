@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomInt, randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const [mode, stateFile] = process.argv.slice(2);
 assert(
@@ -17,6 +19,58 @@ async function json(url, options = {}, expectedStatus = 200) {
   });
   assert.equal(response.status, expectedStatus, `${url}: HTTP status`);
   return response.json();
+}
+
+function compose(args, input) {
+  return execFileSync('docker', ['compose', ...args], {
+    input,
+    encoding: 'utf8',
+    timeout: 15_000,
+  }).trim();
+}
+
+function brokerResult(reference) {
+  assert.match(reference, /^[0-9a-f-]{36}$/);
+  const query = `SELECT
+    (SELECT count(*) FROM notification_deliveries WHERE payment_reference='${reference}' AND status='Delivered'),
+    (SELECT count(*) FROM simulated_settlement_payments WHERE payment_reference='${reference}' AND state='Completed');`;
+  return compose([
+    'exec',
+    '-T',
+    'postgres',
+    'sh',
+    '-c',
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "$1"',
+    'sh',
+    query,
+  ]);
+}
+
+async function exerciseWorkers(reference) {
+  compose(
+    ['exec', '-T', 'api', 'node', 'dist/broker/publish.cli.js'],
+    JSON.stringify({
+      eventId: randomUUID(),
+      paymentReference: reference,
+      providerReference: randomUUID(),
+      biller: 'AquaCo',
+      businessDate: new Date().toISOString().slice(0, 10),
+      amountMinor: '5000',
+      state: 'Completed',
+      feeMinor: '0',
+      phone: '01000000000',
+      pushTarget: 'deployment-smoke',
+      email: 'deployment-smoke@example.test',
+    }),
+  );
+  const deadline = Date.now() + 30_000;
+  let result;
+  do {
+    result = brokerResult(reference);
+    if (result === '3|1') return;
+    await delay(500);
+  } while (Date.now() < deadline);
+  assert.equal(result, '3|1', 'Broker did not deliver to both workers');
 }
 
 const health = await json(`${base}/health`);
@@ -51,6 +105,7 @@ if (mode === 'seed') {
     walletId: customer.wallet.id,
     accessToken: customer.accessToken,
     reference: randomUUID(),
+    brokerReference: randomUUID(),
   };
   const credit = await json(`${base}/wallets/${state.walletId}/top-ups`, {
     method: 'POST',
@@ -66,12 +121,15 @@ if (mode === 'seed') {
     }),
   });
   assert.equal(credit.outcome, 'credited');
+  await exerciseWorkers(state.brokerReference);
   await writeFile(stateFile, JSON.stringify(state), {
     flag: 'wx',
     mode: 0o600,
   });
 } else {
   state = JSON.parse(await readFile(stateFile, 'utf8'));
+  assert.equal(brokerResult(state.brokerReference), '3|1');
+  await exerciseWorkers(randomUUID());
 }
 
 const auth = { headers: { authorization: `Bearer ${state.accessToken}` } };
@@ -94,4 +152,6 @@ assert(
   'The original top-up ledger entry is missing',
 );
 
-console.log('Health, three mocks, EGP 50.00 balance and ledger entry verified');
+console.log(
+  'Health, three mocks, EGP 50.00 wallet and ledger, notifications and reconciliation verified',
+);

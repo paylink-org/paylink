@@ -2,6 +2,8 @@ import { PaymentState } from '../../payment-processing/domain/payment-state.js';
 import { messagesFor, nextStatus } from './delivery.js';
 
 const completed = {
+  businessDate: '2026-12-15',
+  providerReference: 'B1',
   eventId: 'e1',
   paymentReference: 'PAY-1',
   phone: '010',

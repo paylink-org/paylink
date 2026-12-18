@@ -4,9 +4,9 @@
 
 The [CI workflow](../../.github/workflows/ci.yml) checks lint, build, domain coverage, database setup and PostgreSQL end-to-end tests before the Compose job starts. A successful push to `main` runs the deployment on an Ubuntu GitHub-hosted runner. Other branch pushes run the same isolated Compose verification. The runner disappears after the job, so a long-lived demo uses a local Docker host and the commands below.
 
-Each deployment builds one application image from the checked-out commit and tags it with that commit's SHA. The API, migration and mock-biller containers all use that image. PostgreSQL stores data in the project's named volume. The migration service runs `database:setup` with schema-owner credentials before the API starts with its restricted login. The API waits for PostgreSQL, the migration and all three mock HTTP endpoints. The image build uses the Node version in the Dockerfile and the committed npm lockfile.
+Each deployment builds one application image from the checked-out commit and tags it with that commit's SHA. The API, migration, mock billers, notifications worker and reconciliation worker all use that image. PostgreSQL and Redis store data in the project's named volumes. The migration service runs `database:setup` with schema-owner credentials before the application roles start with restricted logins. The API waits for the migration, healthy Redis and all three mock HTTP endpoints. The workers wait for the migration and Redis. The image build uses the Node version in the Dockerfile and the committed npm lockfile.
 
-The smoke check uses synthetic data. It checks the API's database readiness, the three mock endpoints, customer registration, a simulated card top-up, the exact EGP 50.00 wallet balance and its ledger entry. Redis and separate workers will require integration when the broker branch lands.
+The smoke check uses synthetic data on a development-mode demo. It verifies API database readiness, the three mock endpoints, customer registration, a simulated card top-up, the exact EGP 50.00 wallet balance and its ledger entry. It also uses the existing broker publish CLI to send a synthetic committed outcome and confirms three notification deliveries and one reconciliation record in PostgreSQL. The rollback check confirms the original records survive and sends another outcome through both restored workers.
 
 ## Deploy a revision on a dedicated local demo host
 
@@ -14,6 +14,7 @@ The following Bash commands assume Docker, Compose and Node.js 24 are available,
 
 ```bash
 export COMPOSE_PROJECT_NAME=paylink-demo
+export NODE_ENV=development
 export PAYLINK_IMAGE="paylink-api:$(git rev-parse HEAD)"
 docker compose config --quiet
 docker build --tag "$PAYLINK_IMAGE" --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
@@ -22,7 +23,7 @@ docker compose ps --all
 node scripts/deployment-smoke.mjs seed /tmp/paylink-demo-smoke.json
 ```
 
-Record the successful image tag and image ID from `docker image inspect "$PAYLINK_IMAGE"`. Keep this image locally. The smoke state contains a synthetic access token, so retain it privately and use a new path for each rehearsal. `docker compose down` stops the demo while retaining PostgreSQL data.
+Record the successful image tag and image ID from `docker image inspect "$PAYLINK_IMAGE"`. Keep this image locally. The smoke state contains a synthetic access token, so retain it privately and use a new path for each rehearsal. `docker compose down` stops the demo while retaining the PostgreSQL and Redis volumes.
 
 Before upgrading an existing demo database, check migration compatibility and take a separate database backup in a protected location. For example, on Bash:
 
@@ -32,16 +33,16 @@ docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES
 
 ## Roll back after an unsuccessful release
 
-Use the previous image only after checking that its application and configuration work with the schema currently in PostgreSQL. Keep the current Compose file, project name and environment when switching images. The database and completed migration service remain in place.
+Use the previous image only after checking that its application and configuration work with the current PostgreSQL schema and Redis job format. Keep the current Compose file, project name and environment when switching images. PostgreSQL, Redis and the completed migration service remain in place.
 
 ```bash
 export PAYLINK_IMAGE='paylink-api:previous-good-commit-sha'
 docker image inspect "$PAYLINK_IMAGE"
-docker compose up --detach --no-build --no-deps --wait --wait-timeout 120 api mock-billers
+docker compose up --detach --no-build --no-deps --wait --wait-timeout 120 api mock-billers notifications reconciliation
 docker compose ps --all
 node scripts/deployment-smoke.mjs verify /tmp/paylink-demo-smoke.json
 ```
 
-Compare the running API image ID with the inspected previous image. Confirm the old wallet balance and the top-up ledger reference survive. Rollback changes application images while leaving the database volume and applied migrations intact. If a schema change breaks backward compatibility, stop application writes and plan the reviewed reverse migration or a database restore with the release owner. A pre-upgrade backup can omit later transactions, so reconciliation is required before resuming payments.
+Compare the running application image IDs with the inspected previous image. Confirm the old wallet balance, the top-up ledger reference and broker results survive and both workers still process jobs. Rollback changes application images while preserving data volumes and applied migrations. If a schema or job-format change breaks backward compatibility, stop writes and job consumption and plan recovery with the release owner. A pre-upgrade backup can omit later transactions, so reconciliation is required before resuming payments.
 
 References. [Compose startup and wait options](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose file](../../docker-compose.yml) · [Smoke check](../../scripts/deployment-smoke.mjs) · [Deployment comparison](deployment-comparison.md)

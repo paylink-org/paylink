@@ -5,14 +5,16 @@ export type PaymentOutcome = Readonly<
   {
     eventId: string;
     paymentReference: string;
+    biller: string;
+    businessDate: string;
+    providerReference: string | null;
+    amountMinor: bigint;
     phone: string;
     pushTarget: string;
     email?: string;
   } & (
     | {
         state: PaymentState.Completed;
-        biller: string;
-        amountMinor: bigint;
         feeMinor: bigint;
       }
     | {
@@ -23,10 +25,15 @@ export type PaymentOutcome = Readonly<
 >;
 
 export class PaymentEvents {
+  constructor(
+    private readonly forward?: (outcome: PaymentOutcome) => Promise<void>,
+  ) {}
   private readonly outcomes = new Subject<PaymentOutcome>();
   readonly committed = this.outcomes.asObservable();
 
-  publishAfterCommit(event: PaymentOutcome): void {
-    this.outcomes.next(Object.freeze({ ...event }));
+  async publishAfterCommit(event: PaymentOutcome): Promise<void> {
+    const snapshot = Object.freeze({ ...event });
+    if (this.forward) return this.forward(snapshot);
+    this.outcomes.next(snapshot);
   }
 }

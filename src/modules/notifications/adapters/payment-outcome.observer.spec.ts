@@ -10,6 +10,8 @@ import {
 import { PaymentOutcomeObserver } from './payment-outcome.observer.js';
 
 const completed = {
+  businessDate: '2026-12-15',
+  providerReference: 'B1',
   eventId: 'e1',
   paymentReference: 'P1',
   phone: '010',
@@ -20,6 +22,10 @@ const completed = {
   feeMinor: 100n,
 } as const;
 const failed = {
+  businessDate: '2026-12-15',
+  providerReference: 'B2',
+  biller: 'AquaCo',
+  amountMinor: 1500n,
   eventId: 'e2',
   paymentReference: 'P2',
   phone: '011',
@@ -56,12 +62,12 @@ it('observes only live outcomes and leaves independent subscribers attached', as
   const { observer, events, store } = setup();
   const other = vi.fn();
   const subscription = events.committed.subscribe(other);
-  events.publishAfterCommit(completed);
+  await events.publishAfterCommit(completed);
   observer.onModuleInit();
-  events.publishAfterCommit(completed);
-  events.publishAfterCommit(failed);
+  await events.publishAfterCommit(completed);
+  await events.publishAfterCommit(failed);
   await observer.onModuleDestroy();
-  events.publishAfterCommit(failed);
+  await events.publishAfterCommit(failed);
   expect(other).toHaveBeenCalledTimes(4);
   expect(store.enqueue.mock.calls.map(([ref, id]) => [ref, id])).toEqual([
     ['P1', 'e1'],
@@ -71,12 +77,12 @@ it('observes only live outcomes and leaves independent subscribers attached', as
   subscription.unsubscribe();
 });
 
-it('publishes an immutable snapshot without freezing the caller’s object', () => {
+it('publishes an immutable snapshot without freezing the caller’s object', async () => {
   const { events } = setup();
   const received = vi.fn();
   events.committed.subscribe(received);
   const payment = { ...completed, paymentReference: 'original' };
-  events.publishAfterCommit(payment);
+  await events.publishAfterCommit(payment);
   payment.paymentReference = 'changed';
   expect(received).toHaveBeenCalledWith({
     ...completed,
@@ -90,11 +96,11 @@ it('isolates a rejected enqueue and keeps listening without logging recipient in
   const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
   store.enqueue.mockRejectedValueOnce(new Error(completed.phone));
   observer.onModuleInit();
-  events.publishAfterCommit(completed);
+  await events.publishAfterCommit(completed);
   await vi.advanceTimersByTimeAsync(0);
   expect(log).toHaveBeenCalledWith('Failed to queue payment notifications');
   expect(store.processDue).not.toHaveBeenCalled();
-  events.publishAfterCommit(failed);
+  await events.publishAfterCommit(failed);
   await vi.advanceTimersByTimeAsync(0);
   expect(store.processDue).toHaveBeenCalledTimes(1);
   await observer.onModuleDestroy();
@@ -105,10 +111,10 @@ it('detaches immediately and waits for pending enqueues on shutdown', async () =
   const pending = new Subject<void>();
   store.enqueue.mockReturnValueOnce(firstValueFrom(pending));
   observer.onModuleInit();
-  events.publishAfterCommit(completed);
+  await events.publishAfterCommit(completed);
   const closed = vi.fn();
   const shutdown = observer.onModuleDestroy().then(closed);
-  events.publishAfterCommit(failed);
+  await events.publishAfterCommit(failed);
   await vi.advanceTimersByTimeAsync(500);
   expect(closed).not.toHaveBeenCalled();
   expect(store.enqueue).toHaveBeenCalledTimes(1);
@@ -122,8 +128,8 @@ it('avoids overlapping workers and waits for an in-flight delivery on shutdown',
   const delivery = new Subject<boolean>();
   store.processDue.mockReturnValueOnce(firstValueFrom(delivery));
   observer.onModuleInit();
-  events.publishAfterCommit(completed);
-  events.publishAfterCommit(failed);
+  await events.publishAfterCommit(completed);
+  await events.publishAfterCommit(failed);
   await vi.advanceTimersByTimeAsync(500);
   expect(store.processDue).toHaveBeenCalledTimes(1);
   const closed = vi.fn();

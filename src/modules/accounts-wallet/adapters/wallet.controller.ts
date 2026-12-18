@@ -10,6 +10,7 @@ import {
   ParseUUIDPipe,
   Post,
   Req,
+  ForbiddenException,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
@@ -50,12 +51,26 @@ function topUpDetails(
   } catch {
     throw new BadRequestException('Amount must be an exact EGP decimal string');
   }
+  if (amountMinor <= 0n) {
+    throw new BadRequestException('Top-up amount must be greater than zero');
+  }
   const reference = input.reference ?? randomUUID();
   if (typeof reference !== 'string')
     throw new BadRequestException('Reference must be a string');
   const base = { walletId, actorId: actor, amountMinor, reference };
 
   if (input.method === 'card') {
+    // Simulated card outcomes mint balance without a real charge, so they
+    // are a dev/test harness only: production must explicitly opt in until
+    // a payment gateway verifies the charge.
+    if (
+      process.env.NODE_ENV === 'production' &&
+      process.env.ALLOW_SIMULATED_CARD_TOPUP !== 'true'
+    ) {
+      throw new ForbiddenException(
+        'Simulated card top-up is disabled in production',
+      );
+    }
     const cardOutcome = input.cardOutcome ?? 'accepted';
     if (cardOutcome !== 'accepted' && cardOutcome !== 'declined') {
       throw new BadRequestException(
