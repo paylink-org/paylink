@@ -12,10 +12,10 @@ export interface BillerPaymentRequest {
 }
 
 export type BillerPaymentResult =
-  | { status: 'completed'; billerReference: string }
-  | { status: 'failed'; reason: string }
-  | { status: 'accepted'; billerReference: string }
-  | { status: 'unknown'; billerReference: string };
+  | { status: 'completed'; billerReference: string; amountMinor?: bigint }
+  | { status: 'failed'; reason: string; amountMinor?: bigint }
+  | { status: 'accepted'; billerReference: string; amountMinor?: bigint }
+  | { status: 'unknown'; billerReference: string; amountMinor?: bigint };
 
 export interface BillerGateway {
   readonly billerCode: string;
