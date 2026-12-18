@@ -89,3 +89,13 @@ export function feeStrategyFor(rule: FeeRule): FeeStrategy {
       );
   }
 }
+
+/** A fee must never exceed the bill amount itself. */
+export function capFeeAtAmountMinor(
+  feeMinor: bigint,
+  amountMinor: bigint,
+): bigint {
+  requireNonNegative(feeMinor, 'Fee');
+  requireNonNegative(amountMinor, 'Bill amount');
+  return feeMinor > amountMinor ? amountMinor : feeMinor;
+}

@@ -6,6 +6,7 @@ import {
   type PromotionConfiguration,
 } from './fee-configuration.js';
 import {
+  capFeeAtAmountMinor,
   feeStrategyFor,
   percentageOf,
   PromotionFee,
@@ -58,11 +59,10 @@ export class FeeCalculator {
       : normalStrategy;
     // Cap after the strategy (percentage/minimum/fixed/tiered) has run:
     // a fee must never exceed the bill amount itself.
-    const calculatedFee = strategy.feeFor(request.amountMinor);
-    const feeMinor =
-      calculatedFee > request.amountMinor
-        ? request.amountMinor
-        : calculatedFee;
+    const feeMinor = capFeeAtAmountMinor(
+      strategy.feeFor(request.amountMinor),
+      request.amountMinor,
+    );
     return {
       amountMinor: request.amountMinor,
       feeMinor,
