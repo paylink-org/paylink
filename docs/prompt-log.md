@@ -272,3 +272,85 @@ The Task #5 execution instructions called for tests of the approved fee and comm
 **Verification** · The development notes recorded two failing suites first, then 32 tests passing after implementation and 33 passing after the refactor and module wiring. The revised consumer test ran in a second passing 33-test run.
 
 **Evidence** · [Strategy note with before/after Git references](design/strategy.md), [calculator tests](../src/modules/fees-commissions/domain/fee-calculator.spec.ts) and [Nest consumer test](../src/modules/fees-commissions/fees-commissions.module.spec.ts).
+
+## Phase 2 · Haidy
+
+### H-01 · Customer-scoped idempotency made durable (task 16, PR #18)
+
+**Date** 17 December 2026
+**Author and stage** Muse for Haidy, Phase 2 implementation and review
+**Tool and model** Muse (Muse Spark)
+
+**Prompt**
+
+> Fix PR #18 conflicts and persistence
+
+**Answer summary** · Rebased the idempotency work onto current main, keeping main's `PaymentLifecycle` untouched and dropping the branch's divergent lifecycle. Replaced the in-memory registry with a Postgres-backed `IdempotencyService`: atomic claim, duplicate replays the stored result, concurrent duplicates execute exactly once, same key with a different payload returns a conflict, failed attempts are kept for audit with retry allowed, records expire after a configurable TTL. Payload hashing uses type-tagged canonical encoding plus SHA-256 so bigint/string/undefined values cannot collide. The Unknown re-query policy (+1/+5/+15 min) was kept as pure domain logic for orchestration to wire.
+
+**Verdict** · Review found the in-memory store failed HC1 durability (lost on restart, no TTL). Unit tests, lint and build passed locally (215 tests); database e2e tests run in CI. Teammate review and merge by Esraa, since the author cannot approve her own PR.
+
+**Evidence** · PR #18, `test/idempotency.e2e-spec.ts`.
+
+### H-02 · Payment lifecycle restore and late-confirmation flag (task 15)
+
+**Date** 17 December 2026
+**Author and stage** Muse for Haidy, Phase 2 implementation
+**Tool and model** Muse (Muse Spark)
+
+**Prompt**
+
+> Finish all my tasks that can be done by now (ClickUp tasks only)
+
+**Answer summary** · Added `PaymentLifecycle.restore(snapshot)` and `snapshot()` so orchestration can persist and rebuild a payment symmetrically, validating that history is a legal transition chain ending at the stored state, with defensive copies. Extended support flags so a late confirmation after Refunded raises `late_confirmation_after_refund`, state unchanged, matching the existing Failed behaviour.
+
+**Verdict** · 207 unit tests passed at that stage, including 11 new restore tests. Money never moves on a late confirmation alone; support resolves manually.
+
+**Evidence** · `payment-lifecycle.spec.ts` (83 tests).
+
+### H-03 · Payment orchestration (task 18)
+
+**Date** 17 December 2026
+**Author and stage** Muse for Haidy, Phase 2 implementation
+**Tool and model** Muse (Muse Spark)
+
+**Prompt**
+
+> Finish all my tasks that can be done by now (ClickUp tasks only)
+
+**Answer summary** · Implemented pay-a-bill orchestration against ports for wallet, fraud, fees, catalog, customer directory and audit, so teammates' modules bind later without flow changes. Inquiry creates no payment, hold or charge. Pay is wrapped whole in idempotency, hold happens before the biller call, the gateway call sits outside transactions, and one settle path handles submit, re-query and callback outcomes. Completed captures the hold with fee and commission and publishes the notification event; Failed releases the hold with no fee; Unknown keeps the hold, returns 202 "still confirming" and re-queries at +1/+5/+15 minutes. Port bindings are explicit NotConfigured adapters returning 501 rather than faking money movement.
+
+**Verdict** · 257 unit tests passed at that stage; e2e tests run in CI against Postgres with fakes at port seams. Production wiring cannot serve payments until wallet, fraud, catalog, fees, customer and audit adapters bind.
+
+**Evidence** · `test/pay-bill.e2e-spec.ts`, orchestration PR.
+
+### H-04 · HC1/HC2 hard-case tests and active-bill guard (task 19)
+
+**Date** 17 December 2026
+**Author and stage** Muse for Haidy, Phase 2 integration testing
+**Tool and model** Muse (Muse Spark)
+
+**Prompt**
+
+> Start task 19 on a new branch once PR #13 merges
+
+**Answer summary** · Wrote HC1/HC2 end-to-end tests asserting against real database rows and wallet/gateway call counts: duplicate replay, concurrent double-tap exactly once, different payload 409, biller timeout to Unknown with hold kept and 202 response, re-query at +1/+5/+15 minutes settling once. The tests exposed a production gap: an Unknown payment could be retried as new under a fresh idempotency key, creating a second hold and biller call. Fixed with an active-bill guard in the pay flow plus a partial unique index as the race-safe backstop.
+
+**Verdict** · 263 unit tests passed after the fix. Biller timeout is set to 3,000 ms explicitly in tests per task acceptance criteria; the config default remains 10,000 ms pending a team decision.
+
+**Evidence** · `test/hard-cases-hc1-hc2.e2e-spec.ts`, task 19 PR.
+
+### H-05 · Agent/support, HC3/HC4/HC6/HC8, and the idempotency reclaim fix
+
+**Date** 17–18 December 2026
+**Author and stage** Muse for Haidy, Phase 2 implementation and integration testing
+**Tool and model** Muse (Muse Spark)
+
+**Prompt**
+
+> Finish all my tasks that can be done by now (ClickUp tasks only)
+
+**Answer summary** · Implemented agent payment with configurable commission (40% of fee, half-up, Completed-only, exactly once), support search by reference with full history, and audited block/unblock. Wrote HC3 (AquaCo refusal), HC4 (concurrent wallet), HC6 (TopUpNet callbacks) and HC8 (new biller by adapter + configuration, proven with a test-only GasCo) end-to-end tests. The tests exposed and fixed real gaps: AquaCo fault codes mapped to customer-facing reasons, TopUpNet `success` callback vocabulary accepted, conflicting outcomes after Completed support-flagged, duplicate/conflicting/unknown callbacks logged. Separately, PR #18 merged with red e2e; root cause was TypeORM returning `[rows, affectedCount]` for `UPDATE ... RETURNING`, so idempotency reclaim always reported failure after succeeding and the caller waited on its own claim token — fixed in one file, no test changes.
+
+**Verdict** · Final local verification against real Postgres: 293 unit tests and 46 e2e tests passed, coverage 87.8% statements, lint/build/typecheck clean. Remaining gaps are honest: wallet/fraud/catalog/fees/audit port bindings, real auth replacing placeholder headers, settlement report endpoint, and the 3,000 ms vs 10,000 ms biller-timeout decision.
+
+**Evidence** · `test/agent-support.e2e-spec.ts`, `test/hard-cases-hc3-hc4-hc6.e2e-spec.ts`, `test/hard-case-hc8.e2e-spec.ts`, [TDD evidence](tdd-evidence.md), [gate checklist](gate-checklist.md).
