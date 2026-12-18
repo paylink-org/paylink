@@ -1,3 +1,5 @@
+import { loadFeeConfiguration } from '../modules/fees-commissions/fee-config.js';
+
 export function validateEnvironment(input: Record<string, unknown>) {
   function port(name: string, fallback: number): number {
     const value = input[name] ?? fallback;
@@ -61,6 +63,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
     );
   }
   return {
+    FEE_CONFIGURATION: loadFeeConfiguration(input),
     NOTIFICATION_RETRY_INTERVAL_MS: Number(interval),
     NODE_ENV: String(nodeEnv),
     PORT: port('PORT', 3000),
