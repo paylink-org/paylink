@@ -65,6 +65,19 @@ export function validateEnvironment(input: Record<string, unknown>) {
     throw new Error('NODE_ENV must be development, test, or production');
   }
 
+  const catalogAuthMode = String(input.CATALOG_AUTH_MODE ?? 'disabled');
+  if (!['disabled', 'header'].includes(catalogAuthMode)) {
+    throw new Error('CATALOG_AUTH_MODE must be disabled or header');
+  }
+  // Catalog writes stay disabled until a verified identity provider is
+  // bound. Header mode is a dev/test harness stub and must never run in
+  // production, where anyone could claim the admin role by header.
+  if (catalogAuthMode === 'header' && String(nodeEnv) === 'production') {
+    throw new Error(
+      'CATALOG_AUTH_MODE=header is not allowed in production; bind a verified identity provider',
+    );
+  }
+
   const interval = String(input.NOTIFICATION_RETRY_INTERVAL_MS ?? 60000);
   if (
     !/^\d+$/.test(interval) ||
@@ -101,6 +114,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
     FEE_CONFIGURATION: loadFeeConfiguration(input),
     NOTIFICATION_RETRY_INTERVAL_MS: Number(interval),
     NODE_ENV: String(nodeEnv),
+    CATALOG_AUTH_MODE: catalogAuthMode as 'disabled' | 'header',
     PORT: port('PORT', 3000),
     DB_HOST: required('DB_HOST'),
     DB_PORT: port('DB_PORT', 5432),
