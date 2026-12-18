@@ -46,10 +46,13 @@ export type NewPayment = Omit<
 /** JSON-safe payment response: money as exact decimal strings. */
 export interface PaymentResponse {
   reference: string;
+  customerId: string;
+  agentId: string | null;
   billerCode: string;
   billerReference: string;
   amount: string;
   fee: string;
+  commission: string;
   total: string;
   state: PaymentState;
   /** Present for Unknown: the customer-facing "still confirming" message. */
@@ -91,10 +94,13 @@ export function decimalToMinor(value: string): bigint | undefined {
 export function serializePayment(payment: PaymentRecord): PaymentResponse {
   const response: PaymentResponse = {
     reference: payment.reference,
+    customerId: payment.customerId,
+    agentId: payment.agentId,
     billerCode: payment.billerCode,
     billerReference: payment.billerReference,
     amount: minorToDecimal(payment.amountMinor),
     fee: minorToDecimal(payment.feeMinor),
+    commission: minorToDecimal(payment.commissionMinor),
     total: minorToDecimal(payment.totalMinor),
     state: payment.state,
   };

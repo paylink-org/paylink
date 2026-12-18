@@ -91,7 +91,11 @@ export interface WalletPort {
     tx: TxContext,
     cmd: { paymentReference: string; customerId: string; totalMinor: bigint },
   ): Promise<void>;
-  /** Agent commission (40% of fee) to the agent wallet, ledgered. */
+  /**
+   * Agent commission (configured % of fee) to the agent wallet, with a
+   * ledger entry. Idempotent per paymentReference like every money
+   * method here: a duplicate settle must never credit twice.
+   */
   creditCommission(
     tx: TxContext,
     cmd: { paymentReference: string; agentId: string; commissionMinor: bigint },
@@ -121,13 +125,18 @@ export interface FraudCheckPort {
 }
 
 export interface FeeQuotePort {
-  /** Fee rules + promotion; commission = 40% of fee, half-up (0 if fee 0). */
+  /**
+   * Fee rules + promotion. Agent commission is NOT quoted here:
+   * orchestration derives it from the fee via the configured
+   * AGENT_COMMISSION_PERCENT (domain/commission.ts), so the percentage
+   * has exactly one source of truth (FR-17 / US-32 AC4).
+   */
   quote(cmd: {
     billerCode: string;
     service: string;
     amountMinor: bigint;
     at: Date;
-  }): Promise<{ feeMinor: bigint; commissionMinor: bigint }>;
+  }): Promise<{ feeMinor: bigint }>;
 }
 
 export interface BillerCatalogEntry {
@@ -145,15 +154,67 @@ export interface BillerCatalogPort {
   getBiller(code: string): Promise<BillerCatalogEntry | null>;
 }
 
+export type AccountRole = 'customer' | 'agent' | 'support';
+
+export interface AccountRecord {
+  customerId: string;
+  verificationLevel: 'Basic' | 'Verified';
+  phone: string;
+  pushTarget: string;
+  email?: string;
+  blocked: boolean;
+  /**
+   * Account role when the directory knows it. Agent payments (FR-17)
+   * require the agent id to resolve to an agent account; directories
+   * that cannot distinguish roles yet may omit it, in which case
+   * orchestration accepts the account as an agent (documented gap
+   * until accounts/auth lands).
+   */
+  role?: AccountRole;
+}
+
 export interface CustomerDirectoryPort {
-  getCustomer(customerId: string): Promise<{
-    customerId: string;
-    verificationLevel: 'Basic' | 'Verified';
-    phone: string;
-    pushTarget: string;
-    email?: string;
-    blocked: boolean;
-  } | null>;
+  getCustomer(customerId: string): Promise<AccountRecord | null>;
+  /**
+   * Block/unblock an account (FR-21 / US-28), inside the caller's
+   * transaction so the block and its audit record commit together.
+   * Returns the updated account, or null when the account is unknown.
+   * Idempotent: blocking a blocked account (or unblocking an unblocked
+   * one) succeeds and still returns the account; the audit record is
+   * written by the caller either way.
+   */
+  setBlocked(
+    tx: TxContext,
+    cmd: {
+      accountId: string;
+      blocked: boolean;
+      reason: string;
+      actor: string;
+      at: Date;
+    },
+  ): Promise<AccountRecord | null>;
+}
+
+/** One ledger entry related to a payment (support search, US-27 AC1). */
+export interface LedgerEntryView {
+  accountId: string;
+  kind: string;
+  amountMinor: bigint;
+  at: Date;
+}
+
+export interface LedgerQueryPort {
+  entriesForPayment(reference: string): Promise<LedgerEntryView[]>;
+}
+
+export interface NotificationDeliveryView {
+  channel: string;
+  status: string;
+  attempts: number;
+}
+
+export interface NotificationStatusPort {
+  deliveriesForPayment(reference: string): Promise<NotificationDeliveryView[]>;
 }
 
 export interface AuditPort {
@@ -221,3 +282,5 @@ export const BILLER_CATALOG_PORT = Symbol('BILLER_CATALOG_PORT');
 export const CUSTOMER_DIRECTORY_PORT = Symbol('CUSTOMER_DIRECTORY_PORT');
 export const AUDIT_PORT = Symbol('AUDIT_PORT');
 export const PAYMENT_STORE = Symbol('PAYMENT_STORE');
+export const LEDGER_QUERY_PORT = Symbol('LEDGER_QUERY_PORT');
+export const NOTIFICATION_STATUS_PORT = Symbol('NOTIFICATION_STATUS_PORT');

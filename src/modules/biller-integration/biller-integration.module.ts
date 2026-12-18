@@ -7,6 +7,49 @@ import {
 } from './adapters/biller-gateway.factory.js';
 import { ElectroCoAdapter } from './adapters/electroco.adapter.js';
 import { TopUpNetAdapter } from './adapters/topupnet.adapter.js';
+import { BillerRegistry } from './biller-registry.js';
+import type { BillerGateway } from './domain/biller.gateway.js';
+
+/**
+ * HC8 configuration entries (US-37): adding a biller = one adapter in
+ * the BILLER_GATEWAYS list above + one entry here. Catalog listing,
+ * routing, and the fee rule (requirements §3.1) follow from the entry;
+ * no other module changes.
+ */
+function registryFrom(gateways: BillerGateway[]): BillerRegistry {
+  const byCode = new Map(
+    gateways.map((gateway) => [gateway.billerCode.toUpperCase(), gateway]),
+  );
+  const gateway = (code: string): BillerGateway => {
+    const found = byCode.get(code);
+    if (!found) throw new Error(`No adapter registered for biller ${code}`);
+    return found;
+  };
+  return new BillerRegistry([
+    {
+      code: 'ElectroCo',
+      service: 'electricity',
+      inquirySupported: true,
+      feeRule: { kind: 'flat', feeMinor: 250n },
+      gateway: gateway('ELECTROCO'),
+    },
+    {
+      code: 'AquaCo',
+      service: 'water',
+      inquirySupported: true,
+      fullBillOnly: true,
+      feeRule: { kind: 'flat', feeMinor: 250n },
+      gateway: gateway('AQUACO'),
+    },
+    {
+      code: 'TopUpNet',
+      service: 'topup',
+      inquirySupported: false,
+      feeRule: { kind: 'percentage', basisPoints: 150, minFeeMinor: 100n },
+      gateway: gateway('TOPUPNET'),
+    },
+  ]);
+}
 
 @Module({
   imports: [ConfigModule],
@@ -38,7 +81,12 @@ import { TopUpNetAdapter } from './adapters/topupnet.adapter.js';
       },
     },
     BillerGatewayFactory,
+    {
+      provide: BillerRegistry,
+      inject: [BILLER_GATEWAYS],
+      useFactory: registryFrom,
+    },
   ],
-  exports: [BillerGatewayFactory],
+  exports: [BillerGatewayFactory, BillerRegistry],
 })
 export class BillerIntegrationModule {}
