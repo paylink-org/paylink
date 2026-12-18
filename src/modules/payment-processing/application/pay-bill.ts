@@ -95,6 +95,14 @@ interface Priced {
   totalMinor: bigint;
 }
 
+const cairoBusinessDate = (at: Date): string =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
+
 export class PayBillService {
   private readonly logger = new Logger(PayBillService.name);
   private readonly now: () => Date;
@@ -422,7 +430,7 @@ export class PayBillService {
               pushTarget: customer.pushTarget,
               email: customer.email,
               state: PaymentState.Completed,
-              biller: payment.billerCode,            businessDate: payment.createdAt.toISOString().slice(0, 10),            providerReference: payment.billerReference,
+              biller: payment.billerCode,            businessDate: cairoBusinessDate(payment.createdAt),            providerReference: payment.billerReference,
               amountMinor: payment.amountMinor,
               feeMinor: payment.feeMinor,
             };
@@ -479,7 +487,7 @@ export class PayBillService {
               phone: customer.phone,
               pushTarget: customer.pushTarget,
               email: customer.email,
-              biller: payment.billerCode, businessDate: payment.createdAt.toISOString().slice(0, 10), providerReference: payment.billerReference, amountMinor: payment.amountMinor, state: PaymentState.Failed,
+              biller: payment.billerCode, businessDate: cairoBusinessDate(payment.createdAt), providerReference: payment.billerReference, amountMinor: payment.amountMinor, state: PaymentState.Failed,
               reason: result.reason,
             };
           }
