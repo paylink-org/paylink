@@ -23,6 +23,9 @@ export type LedgerKind =
   | 'BillCharge'
   | 'ServiceFee'
   | 'AgentCommission'
+  | 'CompletedRefundBill'
+  | 'CompletedRefundFee'
+  | 'CommissionReversal'
   | 'Compensation';
 
 export interface LedgerPosting {
@@ -83,6 +86,20 @@ export interface ReleaseRequest extends Resolution {
 
 export interface FinalizeRequest extends Resolution {
   evidence: 'confirmed_success';
+}
+
+/** The immutable monetary terms of the payment being refunded. */
+export interface CapturedPayment extends FeeQuote {
+  paymentReference: string;
+  customerId: string;
+  agentId: string | null;
+}
+
+export interface CompletedRefundPosting extends CapturedPayment {
+  refundId: string;
+  actorId: string;
+  reason: string;
+  commissionMinor: bigint;
 }
 
 export interface ResolutionResult {

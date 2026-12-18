@@ -29,6 +29,23 @@ The payment module owns payment persistence, customer-scoped idempotency, fraud 
 
 The caller provides an account ID as the actor or `null` for an authenticated system operation. Persist the payment and its state transition in the same transaction. Commit the funds hold before contacting a biller. For definitive confirmation call finalize and record Completed, and for definitive non-payment call release and record Failed → Refunded. An Unknown payment retains its active hold. Provider network calls occur outside the database transaction.
 
+## Completed-payment refunds (FR-27)
+
+Use the existing bearer authentication for these routes. Customers can request their own completed, captured payment once. Support can inspect and decide pending requests.
+
+| Method and path | Actor and input |
+| --- | --- |
+| `POST /payments/:reference/refunds` | Customer, `{"reason":"Duplicate bill paid"}` |
+| `GET /refunds/:id` | Owning customer or support |
+| `GET /support/refunds` | Support, list of pending requests |
+| `PATCH /support/refunds/:id/decision` | Support, `{"decision":"approve","reason":"Verified duplicate"}` or decision `reject` |
+
+The response contains the refund ID, original payment reference, request/decision status, currency, amount, commission to reverse, actual commission reversed and the recorded decision. Monetary values are exact EGP decimal strings. Repeating the same creation or support decision returns the existing request. A different reason or conflicting final decision returns HTTP 409. A request requires a matching Completed payment and captured wallet hold with complete original ledger postings.
+
+Approval returns the full original bill and service fee to the customer's available balance. A previously credited agent commission is debited from the agent and returned to fee income at its original posted value, even if the commission rule has since changed. Each new posting references its original capture entry and the same monetary approval audit record. Approval, postings and audit commit in one transaction; if the agent lacks available funds, the API returns HTTP 409 and the refund stays Pending until support retries. Rejection records its audit decision without moving money. The payment stays Completed and the hold stays Captured throughout this separate workflow.
+
+Migration `1797548700000-CompletedPaymentRefunds` creates `refund_requests`, grants the customer request permission and protects terminal decisions and compensation links from reuse. For a deployment with outstanding refund history, retain the migration when rolling back application images. The refund API operates on real captured payment data; the teammate-owned pay-a-bill ports must be integrated before a new payment can reach Completed through the deployed payment endpoint.
+
 ## Shared account, audit and migration handoff
 
 - `AccountsService.customerStatus(customerId, now?, tx?)` supplies lowercase `basic`/`verified` verification, manual/timed block status and expiration for the fraud chain. Role permissions are resolved from the database, with no caller-supplied role claims.
