@@ -28,6 +28,45 @@ export type PaymentSupportFlag =
       requestedState: PaymentState.Completed;
       cause: string;
       attemptedAt: Date;
+    }
+  | {
+      // HC6/US-23 AC5: a conflicting later outcome (e.g. TopUpNet
+      // "failed" callback after "success") is ignored and flagged.
+      type: 'conflicting_outcome_after_completion';
+      from: PaymentState.Completed;
+      requestedState: PaymentState.Failed;
+      cause: string;
+      attemptedAt: Date;
+    }
+  | {
+      // Any other outcome arriving after a terminal state (paid/unknown/
+      // accepted callback after Failed/Rejected/Refunded, unknown after
+      // Completed, ...): state is never overwritten, support is flagged.
+      type: 'conflicting_outcome_after_terminal';
+      from:
+        | PaymentState.Completed
+        | PaymentState.Failed
+        | PaymentState.Refunded
+        | PaymentState.Rejected;
+      requestedState: PaymentState;
+      cause: string;
+      attemptedAt: Date;
+    }
+  | {
+      // Outcome whose amount/biller reference does not bind to the stored
+      // payment: refused and flagged, no money moves, state unchanged.
+      type: 'conflicting_outcome';
+      from: PaymentState;
+      requestedState: PaymentState;
+      cause: string;
+      attemptedAt: Date;
+    }
+  | {
+      type: 'outcome_binding_mismatch';
+      from: PaymentState;
+      requestedState: PaymentState;
+      cause: string;
+      attemptedAt: Date;
     };
 
 /**
@@ -153,6 +192,10 @@ export class PaymentLifecycle {
       );
     }
 
+    const flags = requireArray(snapshot.supportFlags, 'supportFlags').map(
+      (flag, index) => restoreFlag(flag, index),
+    );
+
     const rejected = requireArray(
       snapshot.rejectedAttempts,
       'rejectedAttempts',
@@ -162,25 +205,34 @@ export class PaymentLifecycle {
         `rejectedAttempts[${index}].from`,
       );
       const to = requireState(attempt?.to, `rejectedAttempts[${index}].to`);
-      if (allowedTransitions[from].includes(to)) {
+      const cause = requireCause(
+        attempt?.cause,
+        `rejectedAttempts[${index}]`,
+      );
+      const attemptedAt = requireDate(
+        attempt?.attemptedAt,
+        `rejectedAttempts[${index}].attemptedAt`,
+      );
+      // Binding-mismatch/conflicting outcomes are recorded as rejected
+      // attempts even when the state transition itself would have been
+      // allowed; those carry a matching support flag. Any other
+      // allowed-transition rejected attempt is inconsistent.
+      const flaggedRefusal = flags.some(
+        (flag) =>
+          (flag.type === 'outcome_binding_mismatch' ||
+            flag.type === 'conflicting_outcome') &&
+          flag.from === from &&
+          flag.requestedState === to &&
+          flag.cause === cause &&
+          flag.attemptedAt.getTime() === attemptedAt.getTime(),
+      );
+      if (allowedTransitions[from].includes(to) && !flaggedRefusal) {
         throw restoreError(
           `rejectedAttempts[${index}] was an allowed transition: ${from} -> ${to}`,
         );
       }
-      return {
-        from,
-        to,
-        cause: requireCause(attempt?.cause, `rejectedAttempts[${index}]`),
-        attemptedAt: requireDate(
-          attempt?.attemptedAt,
-          `rejectedAttempts[${index}].attemptedAt`,
-        ),
-      };
+      return { from, to, cause, attemptedAt };
     });
-
-    const flags = requireArray(snapshot.supportFlags, 'supportFlags').map(
-      (flag, index) => restoreFlag(flag, index),
-    );
 
     const lifecycle = new PaymentLifecycle();
     lifecycle.currentState = state;
@@ -229,28 +281,8 @@ export class PaymentLifecycle {
     };
     this.rejected.push(attempt);
 
-    if (
-      (from === PaymentState.Failed || from === PaymentState.Refunded) &&
-      to === PaymentState.Completed
-    ) {
-      // A biller confirmation arriving after failure/refund never moves the
-      // money by itself; it is flagged for support to resolve manually.
-      const supportFlag: PaymentSupportFlag =
-        from === PaymentState.Failed
-          ? {
-              type: 'late_confirmation_after_failure',
-              from,
-              requestedState: to,
-              cause,
-              attemptedAt: new Date(occurredAt),
-            }
-          : {
-              type: 'late_confirmation_after_refund',
-              from,
-              requestedState: to,
-              cause,
-              attemptedAt: new Date(occurredAt),
-            };
+    const supportFlag = supportFlagFor(from, to, cause, occurredAt);
+    if (supportFlag) {
       this.flags.push(supportFlag);
       return {
         accepted: false,
@@ -267,6 +299,123 @@ export class PaymentLifecycle {
       attempt: { ...attempt, attemptedAt: new Date(attempt.attemptedAt) },
     };
   }
+  /**
+   * Record an outcome that must not change state (terminal-state conflict
+   * or amount/reference binding mismatch): rejected attempt + support
+   * flag, current state untouched.
+   */
+  flagConflictingOutcome(
+    requestedState: PaymentState,
+    cause: string,
+    attemptedAt = new Date(),
+    kind: 'terminal' | 'binding' | 'conflict' = 'terminal',
+  ): PaymentSupportFlag {
+    if (!cause.trim()) {
+      throw new Error('A cause is required for every payment transition');
+    }
+    if (Number.isNaN(attemptedAt.getTime())) {
+      throw new Error('A valid timestamp is required for every transition');
+    }
+    const from = this.currentState;
+    this.rejected.push({
+      from,
+      to: requestedState,
+      cause,
+      attemptedAt: new Date(attemptedAt),
+    });
+    const flag: PaymentSupportFlag =
+      kind === 'binding'
+        ? {
+            type: 'outcome_binding_mismatch',
+            from,
+            requestedState,
+            cause,
+            attemptedAt: new Date(attemptedAt),
+          }
+        : kind === 'conflict'
+          ? {
+              type: 'conflicting_outcome',
+              from,
+              requestedState,
+              cause,
+              attemptedAt: new Date(attemptedAt),
+            }
+          : (supportFlagFor(from, requestedState, cause, attemptedAt) ?? {
+              type: 'conflicting_outcome_after_terminal',
+              from: from as Extract<
+                PaymentState,
+                | PaymentState.Completed
+                | PaymentState.Failed
+                | PaymentState.Refunded
+                | PaymentState.Rejected
+              >,
+              requestedState,
+              cause,
+              attemptedAt: new Date(attemptedAt),
+            });
+    this.flags.push(flag);
+    return { ...flag, attemptedAt: new Date(flag.attemptedAt) };
+  }
+}
+
+const TERMINAL_STATES: readonly PaymentState[] = [
+  PaymentState.Completed,
+  PaymentState.Failed,
+  PaymentState.Refunded,
+  PaymentState.Rejected,
+];
+
+/** Specific late/conflicting flags, else generic terminal flag, else none. */
+function supportFlagFor(
+  from: PaymentState,
+  to: PaymentState,
+  cause: string,
+  attemptedAt: Date,
+): PaymentSupportFlag | null {
+  const at = new Date(attemptedAt);
+  if (from === PaymentState.Failed && to === PaymentState.Completed) {
+    return {
+      type: 'late_confirmation_after_failure',
+      from,
+      requestedState: PaymentState.Completed,
+      cause,
+      attemptedAt: at,
+    };
+  }
+  if (from === PaymentState.Refunded && to === PaymentState.Completed) {
+    return {
+      type: 'late_confirmation_after_refund',
+      from,
+      requestedState: PaymentState.Completed,
+      cause,
+      attemptedAt: at,
+    };
+  }
+  if (from === PaymentState.Completed && to === PaymentState.Failed) {
+    return {
+      type: 'conflicting_outcome_after_completion',
+      from,
+      requestedState: PaymentState.Failed,
+      cause,
+      attemptedAt: at,
+    };
+  }
+  if (TERMINAL_STATES.includes(from)) {
+    return {
+      type: 'conflicting_outcome_after_terminal',
+      from: from as Extract<
+        PaymentState,
+        | PaymentState.Completed
+        | PaymentState.Failed
+        | PaymentState.Refunded
+        | PaymentState.Rejected
+      >,
+      requestedState: to,
+      cause,
+      attemptedAt: at,
+    };
+  }
+  return null;
 }
 
 function restoreError(detail: string): Error {
@@ -336,6 +485,58 @@ function restoreFlag(
     flag?.type === 'late_confirmation_after_refund' &&
     flag.from === PaymentState.Refunded &&
     flag.requestedState === PaymentState.Completed
+  ) {
+    return {
+      type: flag.type,
+      from: flag.from,
+      requestedState: flag.requestedState,
+      cause,
+      attemptedAt,
+    };
+  }
+  if (
+    flag?.type === 'conflicting_outcome_after_completion' &&
+    flag.from === PaymentState.Completed &&
+    flag.requestedState === PaymentState.Failed
+  ) {
+    return {
+      type: flag.type,
+      from: flag.from,
+      requestedState: flag.requestedState,
+      cause,
+      attemptedAt,
+    };
+  }
+  if (
+    flag?.type === 'conflicting_outcome_after_terminal' &&
+    TERMINAL_STATES.includes(flag.from) &&
+    Object.values(PaymentState).includes(flag.requestedState)
+  ) {
+    return {
+      type: flag.type,
+      from: flag.from,
+      requestedState: flag.requestedState,
+      cause,
+      attemptedAt,
+    };
+  }
+  if (
+    flag?.type === 'outcome_binding_mismatch' &&
+    Object.values(PaymentState).includes(flag.from) &&
+    Object.values(PaymentState).includes(flag.requestedState)
+  ) {
+    return {
+      type: flag.type,
+      from: flag.from,
+      requestedState: flag.requestedState,
+      cause,
+      attemptedAt,
+    };
+  }
+  if (
+    flag?.type === 'conflicting_outcome' &&
+    Object.values(PaymentState).includes(flag.from) &&
+    Object.values(PaymentState).includes(flag.requestedState)
   ) {
     return {
       type: flag.type,
