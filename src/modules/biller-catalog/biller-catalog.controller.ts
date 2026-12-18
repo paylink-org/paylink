@@ -43,10 +43,7 @@ function view(b: Biller) {
   };
 }
 
-interface IdentityHeaders {
-  actorId: string | undefined;
-  role: string | undefined;
-}
+interface IdentityHeaders { actorId: string|undefined; role: string|undefined; authorization?: string|undefined }
 
 const billerSchema = {
   type: 'object',
@@ -77,7 +74,7 @@ export class BillerCatalogController {
     private readonly identity: ActorIdentity = new DisabledActorIdentity(),
   ) {}
 
-  private actorOf(headers: IdentityHeaders): Actor {
+  private actorOf(headers: IdentityHeaders): Promise<Actor> {
     return this.identity.authenticate(headers);
   }
 
@@ -97,8 +94,9 @@ export class BillerCatalogController {
   async listAll(
     @Headers('x-actor-id') actorId: string | undefined,
     @Headers('x-role') role: string | undefined,
+    @Headers('authorization') authorization?: string,
   ) {
-    return (await this.catalog.listAll(this.actorOf({ actorId, role }))).map(
+    return (await this.catalog.listAll(await this.actorOf({ actorId, role, authorization }))).map(
       view,
     );
   }
@@ -114,11 +112,12 @@ export class BillerCatalogController {
     @Headers('x-actor-id') actorId: string | undefined,
     @Headers('x-role') role: string | undefined,
     @Body() dto: BillerDto,
+    @Headers('authorization') authorization?: string,
   ) {
     const { reason, ...rest } = dto;
     return view(
       await this.catalog.create(
-        this.actorOf({ actorId, role }),
+        await this.actorOf({ actorId, role, authorization }),
         {
           ...rest,
           minAmountMinor: BigInt(rest.minAmountMinor),
@@ -142,11 +141,12 @@ export class BillerCatalogController {
     @Headers('x-role') role: string | undefined,
     @Param('id') id: string,
     @Body() dto: Partial<BillerDto>,
+    @Headers('authorization') authorization?: string,
   ) {
     const { reason, minAmountMinor, maxAmountMinor, ...rest } = dto;
     return view(
       await this.catalog.update(
-        this.actorOf({ actorId, role }),
+        await this.actorOf({ actorId, role, authorization }),
         id,
         {
           ...rest,
@@ -175,10 +175,11 @@ export class BillerCatalogController {
     @Headers('x-role') role: string | undefined,
     @Param('id') id: string,
     @Body() body: { reason?: string },
+    @Headers('authorization') authorization?: string,
   ) {
     return view(
       await this.catalog.disable(
-        this.actorOf({ actorId, role }),
+        await this.actorOf({ actorId, role, authorization }),
         id,
         body?.reason,
       ),
@@ -198,10 +199,11 @@ export class BillerCatalogController {
     @Headers('x-role') role: string | undefined,
     @Param('id') id: string,
     @Body() body: { reason?: string },
+    @Headers('authorization') authorization?: string,
   ) {
     return view(
       await this.catalog.enable(
-        this.actorOf({ actorId, role }),
+        await this.actorOf({ actorId, role, authorization }),
         id,
         body?.reason,
       ),
