@@ -1,4 +1,5 @@
 import type { EntityManager } from 'typeorm';
+import type { PaymentOutcome } from './payment-events.js';
 import {
   settlementTransitions,
   type SettlementPayment,
@@ -9,6 +10,34 @@ import {
 // Transaction-scoped stand-in until Payment Processing owns the wallet and hold operations.
 export class SimulatedSettlementPayments {
   constructor(private readonly tx: EntityManager) {}
+
+  // Replays must never overwrite a later settlement resolution.
+  async recordOutcome(
+    payment: Pick<
+      PaymentOutcome,
+      | 'paymentReference'
+      | 'biller'
+      | 'businessDate'
+      | 'providerReference'
+      | 'amountMinor'
+      | 'state'
+    >,
+  ) {
+    await this.tx.query(
+      `INSERT INTO simulated_settlement_payments
+        (payment_reference,biller_code,business_date,provider_reference,amount,state)
+       VALUES ($1,$2,$3,$4,round($5::numeric / 100,2),$6)
+       ON CONFLICT (payment_reference) DO NOTHING`,
+      [
+        payment.paymentReference,
+        payment.biller,
+        payment.businessDate,
+        payment.providerReference,
+        payment.amountMinor.toString(),
+        payment.state,
+      ],
+    );
+  }
 
   list(scope: SettlementScope): Promise<SettlementPayment[]> {
     return this.tx.query<SettlementPayment[]>(

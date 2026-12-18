@@ -99,7 +99,7 @@ cd <repository-directory>
 docker compose up --build
 ```
 
-The one-shot `migrate` service applies database migrations and prepares the restricted application login before the API starts. Once the API starts, open [http://localhost:3000/health](http://localhost:3000/health) in your browser. A ready application returns `status: "ok"` with the database marked `up`. The sample `/` route still returns `Hello World!`. Docker Desktop shows the `api` and `postgres` containers and their health status.
+Compose runs PostgreSQL, Redis, the mock billers, the API and separate notifications and reconciliation workers. The one-shot `migrate` service applies migrations and prepares the restricted application login before the API and workers start. Check [API health](http://localhost:3000/health) for `status: "ok"` and a database status of `up`.
 
 To inspect or stop the stack:
 
@@ -130,7 +130,7 @@ Development environment variables:
 
 > PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the schema-owner password in `.env` does not change that database user's password. The database setup service prepares the application login and refreshes its restricted permissions. Compose supplies only the application login to the API container.
 
-Outside Compose, use the schema owner's `DB_USER`, `DB_PASSWORD` and separate `DB_APP_USER`, `DB_APP_PASSWORD` for `npm run database:setup`. For API and worker processes, set `DB_USER` and `DB_PASSWORD` to the restricted application login. Provide `DB_HOST` and `DB_NAME` for both. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535. Docker uses `NODE_ENV=production`. Invalid configuration stops startup.
+Outside Compose, use the schema owner's `DB_USER`, `DB_PASSWORD` and separate `DB_APP_USER`, `DB_APP_PASSWORD` for `npm run database:setup`. For API and worker processes, set `DB_USER` and `DB_PASSWORD` to the restricted application login. Provide `DB_HOST` and `DB_NAME` for both. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535. The Docker image defaults to `NODE_ENV=production`. Local Compose defaults to `development` for the simulated billers. To run Compose in production mode, set `NODE_ENV=production` and provide a private `TOPUPNET_CALLBACK_SECRET`. Invalid configuration stops startup.
 
 ### Health check
 
@@ -146,28 +146,50 @@ This example uses the default `PORT=3000`; adjust it if overridden. The endpoint
 
 ### Database migrations
 
-Schema synchronization and application-process migrations are disabled. The Compose `migrate` service automatically applies versioned migrations and configures the dedicated application role before the API starts. To run database setup again:
-Schema synchronization and automatic startup migrations are disabled. Apply both migrations before publishing events or importing settlements. Add further business tables after ER approval.
+Compose runs `npm run database:setup` once before the API and workers start. Schema synchronization is disabled. To create a migration locally, install development dependencies and run
 
-Create a migration locally after installing development dependencies:
-> **Implementation status:** Database connectivity, health checks and simulated payment notifications are implemented. Payment processing still needs to publish committed outcomes. Keep `.env`, real credentials and real personal data out of Git.
+```bash
+npm run migration:create -- src/database/migrations/InitialSchema
+```
 
-### Database migrations
-
-Schema synchronization and automatic startup migrations are disabled. Run the notification migration before publishing events. Add further business tables after ER approval.
+Implement the migration and rebuild the shared image.
 
 ```bash
 docker compose up --build -d
-docker compose run --rm migrate npm run database:setup
 ```
 
 `docker compose run --rm migrate npm run migration:revert` reverses the most recent migration using its `down` method. Review that method before using it. For execution outside Docker, first run `npm run build`, then `npm run database:setup` with schema-owner credentials (including permission to create the dedicated application login) and the separate application credentials. The setup command runs migrations and re-applies grants for all current tables. Migration commands load compiled files from `dist/database/`.
 
 The application role has only SELECT and INSERT on `ledger_entries` and `audit_records`; it cannot edit, delete or truncate retained financial history or alter those tables. The owner role performs schema changes. The application role must have no role memberships or ownership of the schema and cannot use the owner's password. A test runs the actual wallet and audit services through a separate PostgreSQL login and checks the forbidden operations.
 
+### Broker draft and outage test
+
+The [broker decision record](docs/design/payment-broker.md) covers the draft and outstanding integration gate. Compose selects the process with `PAYLINK_ROLE`. Running Nest directly without it retains the in-process Observer for local development and database tests.
+
+Run `npm run test:broker` with Docker running to start an isolated project, stop each worker in turn and verify recovery. It uses port 35439 by default. Set `BROKER_TEST_PORT` to select a free port.
+
+For a manual simulation, save this committed outcome as `outcome.json`. The CLI exercises the API publisher with synthetic data. It does not charge a wallet.
+
+```json
+{
+  "eventId": "event-1", "paymentReference": "PAY-1", "state": "Completed",
+  "biller": "AquaCo", "providerReference": "AQ-1", "businessDate": "2026-12-15",
+  "amountMinor": "2500", "feeMinor": "50", "phone": "010", "pushTarget": "device",
+  "email": "customer@example.test"
+}
+```
+
+```bash
+docker compose stop notifications
+docker compose exec -T api npm run payment:publish < outcome.json
+docker compose start notifications
+```
+
+In PowerShell use `Get-Content -Raw outcome.json | docker compose exec -T api npm run payment:publish` for the publish step. For a failure use a fresh event ID and payment reference, set `state` to `Failed` and supply a customer-facing `reason` in place of `feeMinor`.
+
 ### Payment notifications
 
-After committing a completed or failed payment, inject `PaymentEvents` and call `publishAfterCommit(outcome)` with a [PaymentOutcome](src/modules/payment-processing/payment-events.ts). Supply synthetic recipients, exact EGP minor units for completion and a customer-facing reason for failure. The in-process subscriber queues SMS, push and, when an address exists, email. The simulated provider emits each message to its local `messages` observable.
+After a successful commit, call `await paymentEvents.publishAfterCommit(outcome)` with a [PaymentOutcome](src/modules/payment-processing/payment-events.ts). The API sends independent BullMQ jobs to Redis. The Notifications worker queues SMS, push and optional email in PostgreSQL. The simulated provider emits each message to its local `messages` observable.
 
 PostgreSQL stores pending work and each attempt. SMS and email get three retries after failure. Set `NOTIFICATION_RETRY_INTERVAL_MS` to a positive integer to change the default 60,000 ms delay. Push gets one attempt. The worker resumes pending deliveries on startup. An outage before the subscriber saves an event requires replay from Payment Processing. The payment reference can gain its foreign key when the payments table exists.
 
@@ -196,9 +218,9 @@ The nightly job accepts one complete UTF-8 JSON file per biller and Cairo busine
 Run the import once the final file arrives. A scheduler can invoke the same command nightly. Support can retrieve the saved report independently with database access.
 
 ```bash
-docker compose cp settlement.json api:/tmp/settlement.json
-docker compose exec api npm run reconcile -- import /tmp/settlement.json
-docker compose exec api npm run reconcile -- report AquaCo 2026-12-15
+docker compose cp settlement.json reconciliation:/tmp/settlement.json
+docker compose exec reconciliation npm run reconcile -- import /tmp/settlement.json
+docker compose exec reconciliation npm run reconcile -- report AquaCo 2026-12-15
 ```
 
 The report lists matches with their original state, differences for review and evidence sent to Payment Processing. Replaying a file returns the saved report. A conflicting replacement or invalid file exits with an error and leaves the database unchanged.

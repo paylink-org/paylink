@@ -1,7 +1,29 @@
+x-environment: &environment
+  NODE_ENV: ${NODE_ENV:-development}
+  DB_HOST: postgres
+  DB_PORT: 5432
+  DB_NAME: ${DB_NAME:-paylink}
+  DB_USER: ${DB_APP_USER:-paylink_app}
+  DB_PASSWORD: ${DB_APP_PASSWORD:-change-me-app-local-only}
+  REDIS_HOST: redis
+  TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
+
+x-runtime: &runtime
+  image: ${COMPOSE_PROJECT_NAME}-api
+  pull_policy: never
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
 services:
   api:
+    <<: *runtime
     build: .
     environment:
+      <<: *environment
+      PAYLINK_ROLE: api
       PORT: ${PORT:-3000}
       NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
       FEE_FIXED_MINOR: ${FEE_FIXED_MINOR:-}
@@ -18,26 +40,19 @@ services:
       FRAUD_MAX_AMOUNT_MINOR: ${FRAUD_MAX_AMOUNT_MINOR:-}
       FRAUD_DAILY_LIMIT_BASIC_MINOR: ${FRAUD_DAILY_LIMIT_BASIC_MINOR:-}
       FRAUD_DAILY_LIMIT_VERIFIED_MINOR: ${FRAUD_DAILY_LIMIT_VERIFIED_MINOR:-}
-      DB_HOST: postgres
-      DB_PORT: 5432
-      DB_NAME: ${DB_NAME:-paylink}
-      # API runs as the restricted application login, not the schema owner.
-      DB_USER: ${DB_APP_USER:-paylink_app}
-      DB_PASSWORD: ${DB_APP_PASSWORD:-change-me-app-local-only}
       ELECTROCO_URL: http://mock-billers:${ELECTROCO_PORT:-4101}
       ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-electroco-dev-secret}
       AQUACO_URL: http://mock-billers:${AQUACO_PORT:-4102}
       TOPUPNET_URL: http://mock-billers:${TOPUPNET_PORT:-4103}
       TOPUPNET_CALLBACK_URL: http://api:${PORT:-3000}/callbacks/topupnet
-      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
       SUPPORT_AUTH_MODE: ${SUPPORT_AUTH_MODE:-disabled}
       UNKNOWN_REQUERY_POLL_MS: ${UNKNOWN_REQUERY_POLL_MS:-30000}
       AGENT_COMMISSION_PERCENT: ${AGENT_COMMISSION_PERCENT:-40}
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     depends_on:
-      postgres:
+      redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -57,9 +72,12 @@ services:
       retries: 5
 
   migrate:
-    build: .
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: never
     command: ["npm", "run", "database:setup"]
     environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-topupnet-dev-secret}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-paylink}
@@ -86,7 +104,8 @@ services:
         condition: service_healthy
 
   mock-billers:
-    build: .
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: never
     command: ["node", "dist/mock-billers/main.js"]
     environment:
       ELECTROCO_PORT: ${ELECTROCO_PORT:-4101}
@@ -97,6 +116,29 @@ services:
       - "127.0.0.1:${ELECTROCO_PORT:-4101}:${ELECTROCO_PORT:-4101}"
       - "127.0.0.1:${AQUACO_PORT:-4102}:${AQUACO_PORT:-4102}"
       - "127.0.0.1:${TOPUPNET_PORT:-4103}:${TOPUPNET_PORT:-4103}"
+
+  notifications:
+    <<: *runtime
+    environment:
+      <<: *environment
+      PAYLINK_ROLE: notifications
+      NOTIFICATION_RETRY_INTERVAL_MS: ${NOTIFICATION_RETRY_INTERVAL_MS:-60000}
+
+  reconciliation:
+    <<: *runtime
+    environment:
+      <<: *environment
+      PAYLINK_ROLE: reconciliation
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 10
 
   postgres:
     image: postgres:17-bookworm
@@ -113,4 +155,5 @@ services:
       retries: 10
 
 volumes:
+  redis_data:
   postgres_data:
