@@ -1,11 +1,11 @@
 import { Module } from '@nestjs/common';
 import {
   ACCOUNT_BLOCK_STORE,
-  ATTEMPT_LOG,
+  VELOCITY_USAGE_STORE,
   DAILY_TOTALS_READER,
   FRAUD_CONFIG,
   type AccountBlockStore,
-  type AttemptLog,
+  type VelocityUsageStore,
   type DailyTotalsReader,
   type FraudConfig,
 } from './domain/fraud-check.js';
@@ -17,13 +17,13 @@ import { SingleLimitCheck } from './handlers/single-limit.check.js';
 import { VelocityCheck } from './handlers/velocity.check.js';
 import {
   InMemoryAccountBlockStore,
-  InMemoryAttemptLog,
+  InMemoryVelocityUsageStore,
 } from './infrastructure/in-memory-stores.js';
 
 @Module({
   providers: [
     { provide: FRAUD_CONFIG, useFactory: () => loadFraudConfig() },
-    { provide: ATTEMPT_LOG, useClass: InMemoryAttemptLog },
+    { provide: VELOCITY_USAGE_STORE, useClass: InMemoryVelocityUsageStore },
     { provide: ACCOUNT_BLOCK_STORE, useClass: InMemoryAccountBlockStore },
     // Placeholder until payment orchestration supplies real totals.
     {
@@ -34,13 +34,13 @@ import {
       provide: FraudChain,
       inject: [
         FRAUD_CONFIG,
-        ATTEMPT_LOG,
+        VELOCITY_USAGE_STORE,
         ACCOUNT_BLOCK_STORE,
         DAILY_TOTALS_READER,
       ],
       useFactory: (
         config: FraudConfig,
-        attempts: AttemptLog,
+        attempts: VelocityUsageStore,
         blocks: AccountBlockStore,
         totals: DailyTotalsReader,
       ) =>

@@ -11,7 +11,7 @@ import { SingleLimitCheck } from './handlers/single-limit.check.js';
 import { VelocityCheck } from './handlers/velocity.check.js';
 import {
   InMemoryAccountBlockStore,
-  InMemoryAttemptLog,
+  InMemoryVelocityUsageStore,
 } from './infrastructure/in-memory-stores.js';
 
 const T0 = new Date('2026-03-10T10:00:00Z');
@@ -19,7 +19,7 @@ const T0 = new Date('2026-03-10T10:00:00Z');
 function setup(spent = 0n) {
   const cfg = DEFAULT_FRAUD_CONFIG;
   const blocks = new InMemoryAccountBlockStore();
-  const attempts = new InMemoryAttemptLog();
+  const attempts = new InMemoryVelocityUsageStore();
   const totals: DailyTotalsReader = {
     totalForCairoDay: () => Promise.resolve(spent),
   };
@@ -130,5 +130,53 @@ describe('FraudChain', () => {
     expect((await chain.evaluate(ctx({ customerId: 'c2' }))).approved).toBe(
       true,
     );
+  });
+
+  it('enforces the limit under concurrency: exactly 5 of 20 pass', async () => {
+    const { chain, ctx } = setup();
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => chain.evaluate(ctx())),
+    );
+    expect(results.filter((r) => r.approved)).toHaveLength(5);
+    expect(
+      results.filter((r) => !r.approved && r.rule === 'VELOCITY'),
+    ).toHaveLength(15);
+  });
+
+  it('releases the slot when the payment fails, freeing it for a retry', async () => {
+    const { chain, ctx } = setup();
+    const held = [];
+    for (let i = 0; i < 5; i++) held.push(await chain.evaluate(ctx()));
+    expect((await chain.evaluate(ctx())).approved).toBe(false);
+    // One payment fails downstream -> release -> next attempt fits again,
+    // once the velocity block from the rejected attempt has expired.
+    const first = held[0];
+    if (first?.approved) await first.velocity?.release();
+    const afterBlock = new Date(T0.getTime() + 600_001);
+    expect((await chain.evaluate(ctx({ now: afterBlock }))).approved).toBe(
+      true,
+    );
+  });
+
+  it('failed payments do not consume the limit within the window', async () => {
+    const { chain, ctx } = setup();
+    for (let i = 0; i < 10; i++) {
+      const r = await chain.evaluate(ctx());
+      expect(r.approved).toBe(true);
+      if (r.approved) await r.velocity?.release();
+    }
+  });
+
+  it('confirmed payments keep consuming the limit; release after confirm is a no-op', async () => {
+    const { chain, ctx } = setup();
+    for (let i = 0; i < 5; i++) {
+      const r = await chain.evaluate(ctx());
+      expect(r.approved).toBe(true);
+      if (r.approved) {
+        await r.velocity?.confirm();
+        await r.velocity?.release();
+      }
+    }
+    expect((await chain.evaluate(ctx())).approved).toBe(false);
   });
 });
