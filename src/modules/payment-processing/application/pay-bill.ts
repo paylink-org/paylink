@@ -518,7 +518,7 @@ export class PayBillService {
     });
 
     if (event) {
-      this.deps.events.publishAfterCommit(event);
+      void this.deps.events.publishAfterCommit(event);
     }
     return settled;
   }
