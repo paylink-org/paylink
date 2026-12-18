@@ -60,6 +60,21 @@ export function validateEnvironment(input: Record<string, unknown>) {
       'NOTIFICATION_RETRY_INTERVAL_MS must be a positive 32-bit integer',
     );
   }
+  // TopUpNet callbacks settle/refund payments, so they must be
+  // HMAC-authenticated. A known dev secret is only acceptable locally.
+  const topUpNetCallbackSecret = text(
+    'TOPUPNET_CALLBACK_SECRET',
+    'topupnet-dev-secret',
+  );
+  if (
+    String(nodeEnv) === 'production' &&
+    topUpNetCallbackSecret === 'topupnet-dev-secret'
+  ) {
+    throw new Error(
+      'TOPUPNET_CALLBACK_SECRET must be set to a real secret in production',
+    );
+  }
+
   return {
     NOTIFICATION_RETRY_INTERVAL_MS: Number(interval),
     NODE_ENV: String(nodeEnv),
@@ -84,6 +99,7 @@ export function validateEnvironment(input: Record<string, unknown>) {
       'TOPUPNET_CALLBACK_URL',
       'http://localhost:3000/callbacks/topupnet',
     ),
+    TOPUPNET_CALLBACK_SECRET: topUpNetCallbackSecret,
   };
 }
 

@@ -97,3 +97,19 @@ it('parses the idempotency TTL and rejects invalid values', () => {
     ).toThrow('IDEMPOTENCY_TTL_MS must be');
   }
 });
+
+it('TopUpNet callback secret: dev default locally, real secret in production', () => {
+  expect(validateEnvironment(valid).TOPUPNET_CALLBACK_SECRET).toBe(
+    'topupnet-dev-secret',
+  );
+  expect(() =>
+    validateEnvironment({ ...valid, NODE_ENV: 'production' }),
+  ).toThrow('TOPUPNET_CALLBACK_SECRET must be set');
+  expect(
+    validateEnvironment({
+      ...valid,
+      NODE_ENV: 'production',
+      TOPUPNET_CALLBACK_SECRET: 'a-real-production-secret',
+    }).TOPUPNET_CALLBACK_SECRET,
+  ).toBe('a-real-production-secret');
+});
