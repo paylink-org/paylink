@@ -53,6 +53,7 @@ export const DEFAULT_FRAUD_CONFIG: FraudConfig = {
 export const FRAUD_CONFIG = Symbol('FRAUD_CONFIG');
 export const DAILY_TOTALS_READER = Symbol('DAILY_TOTALS_READER');
 export const VELOCITY_USAGE_STORE = Symbol('VELOCITY_USAGE_STORE');
+export const ATTEMPT_LOG = Symbol('ATTEMPT_LOG');
 export const ACCOUNT_BLOCK_STORE = Symbol('ACCOUNT_BLOCK_STORE');
 
 /** Sum of today's Completed, FundsHeld, SentToBiller and Unknown payments. */
