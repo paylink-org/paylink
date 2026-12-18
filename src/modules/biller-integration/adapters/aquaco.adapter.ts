@@ -14,6 +14,24 @@ import { egpToMinor, minorToEgp } from './money.js';
 const tag = (xml: string, name: string): string | undefined =>
   new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1]?.trim();
 
+/**
+ * Customer-facing reasons for AquaCo fault codes (US-19 AC2: the SMS
+ * carries a clear reason mapped from the code, never the raw code only).
+ * The code stays in the message for support traceability.
+ */
+const AQUACO_REASONS: Record<string, string> = {
+  'AQ-101': 'AquaCo could not find this account',
+  'AQ-204': 'The amount is above the bill amount',
+  'AQ-500': 'AquaCo refused the payment',
+};
+
+export function aquaCoFailureReason(code: string): string {
+  const mapped = AQUACO_REASONS[code];
+  return mapped
+    ? `${mapped} (${code}). Your money has been returned.`
+    : `AquaCo refused the payment (${code}). Your money has been returned.`;
+}
+
 const escapeXml = (value: string): string =>
   value
     .replace(/&/g, '&amp;')
@@ -102,7 +120,7 @@ export class AquaCoAdapter implements BillerGateway {
     const code = tag(response.body, 'Code');
     // AQ-404 on a status query means the biller has no record: not conclusive.
     if (code && code !== 'AQ-404' && code !== 'AQ-400') {
-      return { status: 'failed', reason: code };
+      return { status: 'failed', reason: aquaCoFailureReason(code) };
     }
     return unknown;
   }
