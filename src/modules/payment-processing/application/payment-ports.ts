@@ -112,16 +112,23 @@ export interface FraudCheckPort {
    * Orchestration supplies today's committed total (Completed / FundsHeld /
    * SentToBiller / Unknown, Africa/Cairo day) and recent attempt count.
    * Rejection is a normal payment outcome, hence a reason, not a throw.
+   * Runs inside the caller's payment transaction (tx): DB-backed checks
+   * (velocity reservation, account block) must use that connection, not
+   * open a second pool connection per payment (NFR-02), and their writes
+   * commit/roll back with the payment.
    */
-  check(cmd: {
-    customerId: string;
-    verificationLevel: 'Basic' | 'Verified';
-    billerCode: string;
-    amountMinor: bigint;
-    dailyCommittedMinor: bigint;
-    attemptsLastMinute: number;
-    now: Date;
-  }): Promise<{ allowed: true } | { allowed: false; reason: string }>;
+  check(
+    tx: TxContext,
+    cmd: {
+      customerId: string;
+      verificationLevel: 'Basic' | 'Verified';
+      billerCode: string;
+      amountMinor: bigint;
+      dailyCommittedMinor: bigint;
+      attemptsLastMinute: number;
+      now: Date;
+    },
+  ): Promise<{ allowed: true } | { allowed: false; reason: string }>;
 }
 
 export interface FeeQuotePort {
@@ -256,6 +263,8 @@ export interface PaymentStore {
     customerId: string,
     billerCode: string,
     billerReference: string,
+    /** Pass when already inside a transaction: reuse its connection. */
+    tx?: TxContext,
   ): Promise<PaymentRecord | null>;
   /**
    * Persist state fields + append new transition/rejected-attempt rows.

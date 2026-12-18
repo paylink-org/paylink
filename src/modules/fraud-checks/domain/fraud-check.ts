@@ -1,6 +1,20 @@
 export type VerificationLevel = 'basic' | 'verified';
 
+/**
+ * Opaque caller transaction handle (adapter-private manager, e.g. a
+ * TypeORM EntityManager). When the fraud chain runs inside the payment
+ * transaction, DB-backed stores MUST run on this handle instead of
+ * opening their own transaction/pool connection (NFR-02: one connection
+ * per payment), and reservation/block writes commit or roll back with
+ * the payment. Absent for standalone evaluation, where stores open
+ * their own transaction as before.
+ */
+export interface FraudTxContext {
+  readonly manager?: unknown;
+}
+
 export interface FraudContext {
+  tx?: FraudTxContext;
   customerId: string;
   billAmountMinor: bigint;
   verificationLevel: VerificationLevel;
@@ -87,14 +101,27 @@ export interface VelocityUsageStore {
     at: Date,
     since: Date,
     maxPayments: number,
+    tx?: FraudTxContext,
   ): Promise<string | null>;
-  release(customerId: string, reservationId: string): Promise<void>;
-  confirm(customerId: string, reservationId: string): Promise<void>;
+  release(
+    customerId: string,
+    reservationId: string,
+    tx?: FraudTxContext,
+  ): Promise<void>;
+  confirm(
+    customerId: string,
+    reservationId: string,
+    tx?: FraudTxContext,
+  ): Promise<void>;
 }
 
 export interface AccountBlockStore {
-  blockedUntil(customerId: string, now: Date): Promise<Date | undefined>;
-  block(customerId: string, until: Date): Promise<void>;
+  blockedUntil(
+    customerId: string,
+    now: Date,
+    tx?: FraudTxContext,
+  ): Promise<Date | undefined>;
+  block(customerId: string, until: Date, tx?: FraudTxContext): Promise<void>;
 }
 
 export function formatEgp(minor: bigint): string {

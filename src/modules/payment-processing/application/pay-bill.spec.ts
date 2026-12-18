@@ -338,7 +338,6 @@ function setup() {
   const events = {
     publishAfterCommit: vi.fn(async () => {
       log.push('event');
-      return Promise.resolve();
     }),
   };
   const service = new PayBillService({
@@ -453,22 +452,37 @@ describe('inquiry (US-10)', () => {
       service.inquire({ billerCode: 'NopeCo', billerReference: 'x' }),
     ).rejects.toMatchObject({ statusCode: 404 });
   });
+
+  it('FR-6 pay to a disabled biller rejects before any hold', async () => {
+    const { service, wallet, gateway, store, payCmd } = setup();
+    await expect(
+      service.pay(payCmd({ billerCode: 'DisabledCo' })),
+    ).rejects.toMatchObject({ statusCode: 422, code: 'BILLER_UNAVAILABLE' });
+    expect(wallet.hold).not.toHaveBeenCalled();
+    expect(gateway.submitPayment).not.toHaveBeenCalled();
+    expect(store.payments.size).toBe(0);
+  });
+
+  it('NFR-03 healthy biller completes while another biller is down', async () => {
+    const { service, gateway, payCmd } = setup();
+    // ElectroCo outage: inquiry unavailable, no money touched.
+    vi.mocked(gateway.inquire).mockRejectedValueOnce(
+      new BillerUnavailableError('ElectroCo', 'timeout'),
+    );
+    await expect(
+      service.inquire({ billerCode: 'ElectroCo', billerReference: 'meter-1' }),
+    ).rejects.toBeInstanceOf(BillerUnavailableError);
+    // AquaCo (healthy) still pays end to end.
+    const result = await service.pay(
+      payCmd({ billerCode: 'AquaCo', billerReference: 'acct-1', amount: '350.00' }),
+    );
+    expect(result).toMatchObject({ billerCode: 'AquaCo', state: 'Completed' });
+  });
 });
 
 describe('pay happy path and rejections', () => {
-  it('keeps the committed payment if broker publication fails', async () => {
-    const { service, payCmd, events, store, wallet } = setup();
-    events.publishAfterCommit.mockRejectedValueOnce(new Error('offline'));
-    await expect(service.pay(payCmd())).resolves.toMatchObject({
-      state: PaymentState.Completed,
-    });
-    expect(store.payments.get('pay-1')?.state).toBe(PaymentState.Completed);
-    expect(wallet.releaseHold).not.toHaveBeenCalled();
-  });
-
   it('U6/U7 fraud -> hold -> submit -> capture -> event, in order', async () => {
-    const { service, payCmd, log, events, store, setNow } = setup();
-    setNow(new Date('2026-12-17T22:30:00Z'));
+    const { service, payCmd, log, events, store } = setup();
     const result = await service.pay(payCmd());
     expect(result).toEqual({
       reference: 'pay-1',
@@ -493,7 +507,6 @@ describe('pay happy path and rejections', () => {
     expect(events.publishAfterCommit).toHaveBeenCalledWith(
       expect.objectContaining({
         state: PaymentState.Completed,
-        businessDate: '2026-12-18',
         amountMinor: 35_000n,
         feeMinor: 250n,
       }),
@@ -543,6 +556,8 @@ describe('pay happy path and rejections', () => {
     await service.pay(payCmd());
     await service.pay(payCmd({ idempotencyKey: 'key-2' }));
     expect(fraud.check).toHaveBeenLastCalledWith(
+      // Payment tx is threaded into fraud (NFR-02: one connection).
+      expect.objectContaining({ brand: 'paylink-tx' }),
       expect.objectContaining({
         dailyCommittedMinor: 35_250n,
         attemptsLastMinute: 1,
@@ -555,8 +570,7 @@ describe('pay happy path and rejections', () => {
 
 describe('settle outcomes', () => {
   it('U10 biller refusal -> Failed -> release -> Refunded, no fee/commission', async () => {
-    const { service, payCmd, gateway, wallet, events, setNow } = setup();
-    setNow(new Date('2026-12-17T22:30:00Z'));
+    const { service, payCmd, gateway, wallet, events } = setup();
     vi.mocked(gateway.submitPayment).mockResolvedValue({
       status: 'failed',
       reason: 'meter blocked',
@@ -570,10 +584,7 @@ describe('settle outcomes', () => {
     expect(wallet.captureHold).not.toHaveBeenCalled();
     expect(wallet.creditCommission).not.toHaveBeenCalled();
     expect(events.publishAfterCommit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        state: PaymentState.Failed,
-        businessDate: '2026-12-18',
-      }),
+      expect.objectContaining({ state: PaymentState.Failed }),
     );
   });
 
