@@ -1,5 +1,7 @@
 import type { DataSource, EntityManager } from 'typeorm';
-import { SimulatedSettlementPayments } from '../../payment-processing/simulated-settlement-payments.js';
+import type { PayBillService } from '../../payment-processing/application/pay-bill.js';
+import type { PaymentEvents } from '../../payment-processing/payment-events.js';
+import { RealSettlementPayments } from './real-settlement-payments.js';
 import type { SettlementScope } from '../../payment-processing/domain/settlement.js';
 import type {
   DailyReport,
@@ -9,7 +11,7 @@ import type {
 import { InvalidSettlement } from '../application/settlement-file.js';
 
 export class PostgresReports implements ReportStore {
-  constructor(private readonly db: DataSource) {}
+  constructor(private readonly db: DataSource, private readonly payBill: PayBillService, private readonly events?: Pick<PaymentEvents,'publishAfterCommit'>) {}
 
   private async read(tx: EntityManager, scope: SettlementScope) {
     const [record] = await tx.query<
@@ -26,12 +28,13 @@ export class PostgresReports implements ReportStore {
     return (await this.read(this.db.manager, scope))?.report;
   }
 
-  processOnce(
+  async processOnce(
     scope: SettlementScope,
     hash: string,
     run: (payments: SettlementPayments) => Promise<DailyReport>,
   ): Promise<DailyReport> {
-    return this.db.transaction(async (tx) => {
+    let pendingEvents: import('../../payment-processing/payment-events.js').PaymentOutcome[] = [];
+    const report = await this.db.transaction(async (tx) => {
       const { billerCode, businessDate } = scope;
       // Serialize concurrent imports even when this day has no payment rows to lock.
       await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
@@ -45,7 +48,9 @@ export class PostgresReports implements ReportStore {
           );
         return prior.report;
       }
-      const report = await run(new SimulatedSettlementPayments(tx));
+      const payments = new RealSettlementPayments(tx, this.payBill);
+      const report = await run(payments);
+      pendingEvents = payments.events;
       await tx.query(
         `
      INSERT INTO settlement_reports (biller_code,business_date,file_hash,report) VALUES ($1,$2,$3,$4)`,
@@ -53,5 +58,8 @@ export class PostgresReports implements ReportStore {
       );
       return report;
     });
+    for (const event of pendingEvents)
+      void this.events?.publishAfterCommit(event);
+    return report;
   }
 }
