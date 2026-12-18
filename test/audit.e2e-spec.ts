@@ -4,7 +4,10 @@ import { Test } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { validateEnvironment } from '../src/config/environment.js';
-import { configureApplicationRole } from '../src/database/application-role.js';
+import {
+  configureApplicationRole,
+  lockApplicationRoleGrants,
+} from '../src/database/application-role.js';
 import { databaseOptions } from '../src/database/options.js';
 import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/1797548400000-AccountsWalletLedger.js';
 import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
@@ -154,8 +157,11 @@ afterAll(async () => {
         [appUser],
       );
       if (role.exists) {
-        await ownerDb.query('DROP OWNED BY ' + appUser);
-        await ownerDb.query('DROP ROLE ' + appUser);
+        await ownerDb.transaction(async (tx) => {
+          await lockApplicationRoleGrants(tx);
+          await tx.query('DROP OWNED BY ' + appUser);
+          await tx.query('DROP ROLE ' + appUser);
+        });
       }
     }
   } finally {

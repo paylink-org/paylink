@@ -28,6 +28,7 @@ import { FraudChecksModule } from './modules/fraud-checks/fraud-checks.module.js
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { ReconciliationModule } from './modules/reconciliation/reconciliation.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
+import { DailyTotalsModule } from './modules/payment-processing/daily-totals/daily-totals.module.js';
 
 const worker = role === 'notifications' || role === 'reconciliation';
 const core = [
@@ -40,6 +41,7 @@ const core = [
   FeesCommissionsModule,
   FraudChecksModule,
   AuditModule,
+  DailyTotalsModule,
 ];
 const features = {
   monolith: [...core, NotificationsModule, ReconciliationModule],

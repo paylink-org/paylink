@@ -5,7 +5,10 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { egpToMinor } from '../src/common/money.js';
 import { validateEnvironment } from '../src/config/environment.js';
-import { configureApplicationRole } from '../src/database/application-role.js';
+import {
+  configureApplicationRole,
+  lockApplicationRoleGrants,
+} from '../src/database/application-role.js';
 import { databaseOptions } from '../src/database/options.js';
 import { NotificationDeliveries1797408000000 } from '../src/database/migrations/1797408000000-NotificationDeliveries.js';
 import { SettlementReports1797408100000 } from '../src/database/migrations/1797408100000-SettlementReports.js';
@@ -193,8 +196,11 @@ afterAll(async () => {
         [appUser],
       );
       if (role) {
-        await ownerDb.query('DROP OWNED BY ' + appUser);
-        await ownerDb.query('DROP ROLE ' + appUser);
+        await ownerDb.transaction(async (tx) => {
+          await lockApplicationRoleGrants(tx);
+          await tx.query('DROP OWNED BY ' + appUser);
+          await tx.query('DROP ROLE ' + appUser);
+        });
       }
       await ownerDb.destroy();
     }

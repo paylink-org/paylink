@@ -26,6 +26,15 @@ async function setRolePassword(
   }
 }
 
+/** Database ACLs are shared by schemas. Serialize concurrent role setup/cleanup. */
+export async function lockApplicationRoleGrants(
+  tx: EntityManager,
+): Promise<void> {
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtext('paylink.application-role-grants'))",
+  );
+}
+
 /** Run as the schema owner after migrations, never with the API credentials. */
 export async function configureApplicationRole(
   db: DataSource,
@@ -48,6 +57,7 @@ export async function configureApplicationRole(
   }
 
   await db.transaction(async (tx) => {
+    await lockApplicationRoleGrants(tx);
     const [location] = await tx.query<
       { owner: string; database: string; schema: string }[]
     >(

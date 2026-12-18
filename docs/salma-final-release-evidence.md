@@ -59,3 +59,5 @@ The candidate results above describe the exact revision `af4d40a`. Subsequently,
 | 13 — admin daily totals | [Commit 521f22c](https://github.com/paylink-org/paylink/commit/521f22c) adds admin-only Cairo-calendar per-biller reporting with ledger reconciliation and linked reversal accounting. Nine report e2e tests passed, with 85 e2e and 393 unit tests overall on that branch. |
 
 Both optional features use the real PostgreSQL wallet and ledger contracts. The production payment-orchestration adapters still require team integration. These later changes are candidates for team review through the combined Phase 2 pull request.
+
+The combined `salma-phase2-completion` candidate verifies the actual refund-request and support-approval routes together with the daily report, including same-day and later commission reversals. All 393 unit and 94 PostgreSQL e2e tests passed, with 89.91% domain line coverage. The fresh database applied nine migrations and contained 19 application tables. Lint and build passed.
