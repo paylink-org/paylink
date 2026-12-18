@@ -27,6 +27,8 @@ export interface Actor {
 
 export interface BillerRepository {
   save(biller: Biller): Promise<void>;
+  /** Remove a biller; used to roll back a create whose audit append failed. */
+  delete(id: string): Promise<void>;
   findById(id: string): Promise<Biller | undefined>;
   findByCode(code: string): Promise<Biller | undefined>;
   findAll(): Promise<Biller[]>;
