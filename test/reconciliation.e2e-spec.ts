@@ -56,7 +56,7 @@ beforeEach(async () => {
  ('P4','cust-1','AquaCo','D',2500,100,2600,'Completed','2026-12-15T12:00:00Z'),
  ('P5','cust-1','AquaCo','E',2501,100,2601,'Unknown','2026-12-15T12:00:00Z'),
  ('P6','cust-1','ElectroCo','A',2500,100,2600,'Unknown','2026-12-15T12:00:00Z'),
- ('P7','cust-1','AquaCo','A',2500,100,2600,'Unknown','2026-12-16T12:00:00Z');
+ ('P7','cust-2','AquaCo','A',2500,100,2600,'Unknown','2026-12-16T12:00:00Z');
  INSERT INTO payment_transitions(reference,from_state,to_state,cause,occurred_at)
  SELECT reference,'Initiated','FundsHeld','hold',created_at FROM payments
  UNION ALL SELECT reference,'FundsHeld','SentToBiller','sent',created_at FROM payments
