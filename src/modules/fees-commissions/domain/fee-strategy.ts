@@ -39,6 +39,9 @@ export class PercentageWithMinimum implements FeeStrategy {
     private readonly minimumMinor: bigint,
   ) {
     requireNonNegative(rateBasisPoints, 'Percentage rate');
+    if (rateBasisPoints > BASIS_POINTS_PER_UNIT) {
+      throw new Error('Percentage rate must not exceed 100%');
+    }
     requireNonNegative(minimumMinor, 'Minimum fee');
   }
 
