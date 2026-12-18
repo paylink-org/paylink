@@ -207,7 +207,8 @@ export class PayBillService {
     const { settled, event } = await this.deps.store.transaction((tx) =>
       this.settleOutcomeInTransaction(tx, reference, result, cause, options),
     );
-    if (event) void this.deps.events.publishAfterCommit(event);
+    if (event)
+      void this.deps.events.publishAfterCommit(event).catch(() => undefined);
     return settled;
   }
 
