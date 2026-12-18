@@ -63,6 +63,10 @@ const eventually = { timeout: 30000, interval: 500 };
 beforeAll(() => {
   compose(['up', '--build', '-d', '--wait', '--wait-timeout', '180']);
 });
+afterEach(() => {
+  // An assertion during an outage must not leave the next test without a worker.
+  compose(['start', 'notifications', 'reconciliation']);
+});
 afterAll(() => {
   compose(['down', '--volumes', '--remove-orphans', '--rmi', 'local']);
 });

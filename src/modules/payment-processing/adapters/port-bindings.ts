@@ -7,6 +7,7 @@ import { AUDIT_LOG, type AuditLog } from '../../audit/domain/audit-log.js';
 import { BillerCatalogService } from '../../biller-catalog/biller-catalog.service.js';
 import { FeeCalculator } from '../../fees-commissions/domain/fee-calculator.js';
 import { FraudChain } from '../../fraud-checks/domain/fraud-chain.js';
+import { PostgresDeliveries } from '../../notifications/adapters/postgres-deliveries.js';
 import { loadFraudConfig } from '../../fraud-checks/fraud-config.js';
 import {
   AUDIT_PORT, BILLER_CATALOG_PORT, CUSTOMER_DIRECTORY_PORT, FEE_QUOTE_PORT,
@@ -190,16 +191,6 @@ export class RealLedgerQuery implements LedgerQueryPort {
   }
 }
 
-@Injectable()
-export class RealNotificationStatus implements NotificationStatusPort {
-  constructor(@InjectDataSource() private readonly db: DataSource) {}
-  async deliveriesForPayment(reference: string) {
-    return this.db.query(
-      `SELECT channel, status, attempts FROM notification_deliveries
-       WHERE payment_reference=$1 ORDER BY channel`, [reference]);
-  }
-}
-
 export const portBindingProviders: Provider[] = [
   { provide: WALLET_PORT, useClass: RealWallet },
   { provide: FRAUD_CHECK_PORT, useClass: RealFraudCheck },
@@ -208,5 +199,12 @@ export const portBindingProviders: Provider[] = [
   { provide: CUSTOMER_DIRECTORY_PORT, useClass: RealCustomerDirectory },
   { provide: AUDIT_PORT, useClass: RealAudit },
   { provide: LEDGER_QUERY_PORT, useClass: RealLedgerQuery },
-  { provide: NOTIFICATION_STATUS_PORT, useClass: RealNotificationStatus },
+  PostgresDeliveries,
+  {
+    provide: NOTIFICATION_STATUS_PORT,
+    inject: [PostgresDeliveries],
+    useFactory: (store: PostgresDeliveries): NotificationStatusPort => ({
+      deliveriesForPayment: (reference) => store.byReference(reference),
+    }),
+  },
 ];
