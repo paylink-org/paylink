@@ -9,6 +9,14 @@ import {
   Post,
 } from '@nestjs/common';
 import {
+  ApiBody,
+  ApiHeader,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import {
   ACTOR_IDENTITY,
   DisabledActorIdentity,
   type ActorIdentity,
@@ -40,6 +48,25 @@ interface IdentityHeaders {
   role: string | undefined;
 }
 
+const billerSchema = {
+  type: 'object',
+  properties: {
+    code: { type: 'string', example: 'ELECTROCO' },
+    name: { type: 'string' },
+    serviceType: { type: 'string' },
+    inputFields: { type: 'array', items: { type: 'object' } },
+    minAmountMinor: { type: 'string', example: '100' },
+    maxAmountMinor: { type: 'string', example: '500000' },
+    reason: { type: 'string' },
+  },
+};
+
+const reasonSchema = {
+  type: 'object',
+  properties: { reason: { type: 'string' } },
+};
+
+@ApiTags('Billers')
 @Controller()
 export class BillerCatalogController {
   constructor(
@@ -55,11 +82,18 @@ export class BillerCatalogController {
   }
 
   @Get('billers')
+  @ApiOperation({ summary: 'List active billers' })
+  @ApiResponse({ status: 200, description: 'Active billers' })
   async list() {
     return (await this.catalog.listActive()).map(view);
   }
 
   @Get('admin/billers')
+  @ApiOperation({ summary: 'Admin: list all billers' })
+  @ApiHeader({ name: 'x-actor-id', required: true })
+  @ApiHeader({ name: 'x-role', required: true, description: 'admin' })
+  @ApiResponse({ status: 200, description: 'All billers' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   async listAll(
     @Headers('x-actor-id') actorId: string | undefined,
     @Headers('x-role') role: string | undefined,
@@ -70,6 +104,12 @@ export class BillerCatalogController {
   }
 
   @Post('admin/billers')
+  @ApiOperation({ summary: 'Admin: create a biller' })
+  @ApiHeader({ name: 'x-actor-id', required: true })
+  @ApiHeader({ name: 'x-role', required: true, description: 'admin' })
+  @ApiBody({ schema: billerSchema })
+  @ApiResponse({ status: 201, description: 'Biller created' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   async create(
     @Headers('x-actor-id') actorId: string | undefined,
     @Headers('x-role') role: string | undefined,
@@ -90,6 +130,13 @@ export class BillerCatalogController {
   }
 
   @Patch('admin/billers/:id')
+  @ApiOperation({ summary: 'Admin: update a biller' })
+  @ApiHeader({ name: 'x-actor-id', required: true })
+  @ApiHeader({ name: 'x-role', required: true, description: 'admin' })
+  @ApiParam({ name: 'id' })
+  @ApiBody({ schema: billerSchema })
+  @ApiResponse({ status: 200, description: 'Biller updated' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   async update(
     @Headers('x-actor-id') actorId: string | undefined,
     @Headers('x-role') role: string | undefined,
@@ -116,6 +163,13 @@ export class BillerCatalogController {
   }
 
   @Post('admin/billers/:id/disable')
+  @ApiOperation({ summary: 'Admin: disable a biller' })
+  @ApiHeader({ name: 'x-actor-id', required: true })
+  @ApiHeader({ name: 'x-role', required: true, description: 'admin' })
+  @ApiParam({ name: 'id' })
+  @ApiBody({ schema: reasonSchema })
+  @ApiResponse({ status: 201, description: 'Biller disabled' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   async disable(
     @Headers('x-actor-id') actorId: string | undefined,
     @Headers('x-role') role: string | undefined,
@@ -132,6 +186,13 @@ export class BillerCatalogController {
   }
 
   @Post('admin/billers/:id/enable')
+  @ApiOperation({ summary: 'Admin: enable a biller' })
+  @ApiHeader({ name: 'x-actor-id', required: true })
+  @ApiHeader({ name: 'x-role', required: true, description: 'admin' })
+  @ApiParam({ name: 'id' })
+  @ApiBody({ schema: reasonSchema })
+  @ApiResponse({ status: 201, description: 'Biller enabled' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   async enable(
     @Headers('x-actor-id') actorId: string | undefined,
     @Headers('x-role') role: string | undefined,
