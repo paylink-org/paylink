@@ -231,6 +231,55 @@ The report lists matches with their original state, differences for review and e
 
 The Payment Processing simulator reads `simulated_settlement_payments` and records state transitions in the same transaction as the report. An empty simulator reports each settlement row as `NoLocalPayment`. The [PostgreSQL integration test](test/reconciliation.e2e-spec.ts) includes sample local rows. Replace the simulator with the payment use case for actual hold, ledger and audit operations.
 
+## Phase 2 status
+
+Implemented in the Phase 2 stack (293 unit tests, 46 e2e tests against Postgres, 87.8% statement coverage at time of writing; see [TDD evidence](docs/tdd-evidence.md) and [gate checklist](docs/gate-checklist.md)):
+
+- **Payment processing:** lifecycle state machine with restore/snapshot, Postgres customer-scoped idempotency, pay-a-bill orchestration against ports (inquiry, fraud/limits, hold-before-biller, settle, notify), Unknown re-query at +1/+5/+15 minutes, active-bill guard, agent payment with commission, support search by reference, block/unblock.
+- **Biller integration:** ElectroCo/AquaCo/TopUpNet adapters and mocks, `BillerRegistry` — a new biller is one adapter plus one configuration entry (catalog, routing and fee rule by configuration).
+- **Notifications:** Observer-based delivery with PostgreSQL retry queue and attempt history.
+- **Reconciliation:** daily settlement import/report with replay safety and Unknown resolution.
+
+Design notes: [ADR — idempotency and hold/release](docs/adr-idempotency-hold-release.md) · [How a payment moves (one page)](docs/payment-flow-one-page.md) · [Agent commission & settlement](docs/agent-commission-settlement.md) · [Pattern notes — State & Command](docs/pattern-notes-state-command.md).
+
+### Running the tests
+
+```bash
+npm ci
+npm run lint:check
+npm run build
+npm run test:ci        # unit tests, no database needed
+npm run test:cov       # unit coverage
+```
+
+End-to-end tests need PostgreSQL. Point `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` at a test database where the user can create schemas (CI provides one automatically), then:
+
+```bash
+npm run migration:run
+npm run test:e2e
+```
+
+### Hard-case coverage
+
+| Case | Scenario | Spec |
+| --- | --- | --- |
+| HC1 | Duplicate request / concurrent double-tap / different payload 409 | [`test/hard-cases-hc1-hc2.e2e-spec.ts`](test/hard-cases-hc1-hc2.e2e-spec.ts), [`test/idempotency.e2e-spec.ts`](test/idempotency.e2e-spec.ts) |
+| HC2 | Biller timeout → Unknown, hold kept, 202, re-query +1/+5/+15 | [`test/hard-cases-hc1-hc2.e2e-spec.ts`](test/hard-cases-hc1-hc2.e2e-spec.ts) |
+| HC3 | AquaCo refusal → Failed → Refunded, mapped SMS reason | [`test/hard-cases-hc3-hc4-hc6.e2e-spec.ts`](test/hard-cases-hc3-hc4-hc6.e2e-spec.ts) |
+| HC4 | Concurrent wallet payments, never negative | [`test/hard-cases-hc3-hc4-hc6.e2e-spec.ts`](test/hard-cases-hc3-hc4-hc6.e2e-spec.ts) |
+| HC5 | SMS outage never undoes a Completed payment | [`test/payment-hard-cases.e2e-spec.ts`](test/payment-hard-cases.e2e-spec.ts) |
+| HC6 | TopUpNet accepted/success/duplicate/conflicting callbacks | [`test/hard-cases-hc3-hc4-hc6.e2e-spec.ts`](test/hard-cases-hc3-hc4-hc6.e2e-spec.ts) |
+| HC7 | Settlement lists a Failed payment — flagged, state unchanged | [`test/payment-hard-cases.e2e-spec.ts`](test/payment-hard-cases.e2e-spec.ts), [`test/reconciliation.e2e-spec.ts`](test/reconciliation.e2e-spec.ts) |
+| HC8 | New biller by adapter + configuration only | [`test/hard-case-hc8.e2e-spec.ts`](test/hard-case-hc8.e2e-spec.ts) |
+
+### Known gaps
+
+- **Port bindings:** wallet/ledger, fraud, catalog, fees, customer directory and audit ports bind explicit `NotConfigured` adapters (HTTP 501) until teammates' modules merge and bind — no fake money movement.
+- **Auth gaps, fail-closed:** customer/agent identity still comes from the `x-customer-id` placeholder header until real authentication lands. Support routes are **disabled by default** (`SUPPORT_AUTH_MODE=disabled`) — header-only `x-role`/`x-actor-id` requests are denied until a verified identity provider binds; `SUPPORT_AUTH_MODE=header` is a dev/test stub and is rejected in production. TopUpNet callbacks require a valid HMAC-SHA256 `x-signature` (`TOPUPNET_CALLBACK_SECRET`, real value required in production); forged callbacks get 401 and change nothing.
+- **Biller timeout decision pending:** config default is 10,000 ms (requirements pack); ClickUp task #19 acceptance criteria use 3,000 ms, which the HC2 tests set explicitly. Team to confirm one value.
+- **Settlement report endpoint** is designed in [docs/agent-commission-settlement.md](docs/agent-commission-settlement.md) but not yet implemented; commission reversal on refund (US-35) is not implemented.
+- **Table-count gate:** 8 tables / 4 migrations in this stack vs the ≥10 gate — closes when wallet/catalog/fraud/audit tables merge.
+
 ## Repository guide
 
 This is the **intended** layout; some files will appear as team members complete their Phase 1 tasks.

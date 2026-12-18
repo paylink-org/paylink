@@ -1,3 +1,4 @@
+import { signRequest } from '../../common/hmac-signature.js';
 import { handleControl, type ControllableMock } from '../shared/control.js';
 import {
   MockServer,
@@ -23,6 +24,8 @@ export interface TopUpNetConfig {
   // After the first callback, send the opposite outcome.
   conflictingCallback: boolean;
   statusEndpointEnabled: boolean;
+  // Shared HMAC secret for signing callbacks (TOPUPNET_CALLBACK_SECRET).
+  callbackSecret: string;
 }
 
 const defaultConfig = (): TopUpNetConfig => ({
@@ -34,6 +37,7 @@ const defaultConfig = (): TopUpNetConfig => ({
   duplicateCallback: false,
   conflictingCallback: false,
   statusEndpointEnabled: true,
+  callbackSecret: 'topupnet-dev-secret',
 });
 
 export interface CallbackRecord {
@@ -195,10 +199,24 @@ export class TopUpNetMock implements ControllableMock<TopUpNetConfig> {
       delivered: false,
     };
     try {
+      const rawBody = JSON.stringify({
+        paymentReference: reference,
+        status,
+        reason,
+      });
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentReference: reference, status, reason }),
+        headers: {
+          'Content-Type': 'application/json',
+          // Same HMAC scheme the API verifies: method+path+raw body.
+          'x-signature': signRequest(
+            this.config.callbackSecret,
+            'POST',
+            new URL(url).pathname,
+            rawBody,
+          ),
+        },
+        body: rawBody,
         signal: AbortSignal.timeout(5000),
       });
       record.delivered = true;

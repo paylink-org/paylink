@@ -253,6 +253,7 @@ The build passed, although npm warned that some existing development dependencie
 
 **Author and stage** Codex for Sharaf, Phase 2 architecture and testing
 
+**Evidence** · [Observer design and critique](design/observer.md), [observer tests](../src/modules/notifications/adapters/payment-outcome.observer.spec.ts) and [PostgreSQL integration tests](../test/notifications.e2e-spec.ts).
 **Tool and model** OpenAI Codex, GPT-6
 
 **Prompt**
