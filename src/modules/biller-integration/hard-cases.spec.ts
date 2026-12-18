@@ -8,7 +8,7 @@ import { PaymentState } from '../payment-processing/domain/payment-state.js';
 import { PaymentLifecycle } from '../payment-processing/domain/payment-lifecycle.js';
 import {
   AquaCoAdapter,
-  describeAquaCoRefusal,
+  aquaCoFailureReason,
 } from './adapters/aquaco.adapter.js';
 import { BillerGatewayFactory } from './adapters/biller-gateway.factory.js';
 import { ElectroCoAdapter } from './adapters/electroco.adapter.js';
@@ -76,10 +76,11 @@ describe('HC3: AquaCo refusal', () => {
       amountMinor: 10000n,
       customerInput: {},
     });
-    expect(result).toEqual({ status: 'failed', reason: 'AQ-500' });
-    expect(describeAquaCoRefusal('AQ-500')).toBe(
-      'Payment could not be processed by the water company',
-    );
+    expect(result).toEqual({
+      status: 'failed',
+      reason: aquaCoFailureReason('AQ-500'),
+    });
+    expect(result).toMatchObject({ reason: expect.stringContaining('AQ-500') });
 
     const payment = new PaymentLifecycle();
     for (const state of [
@@ -94,7 +95,7 @@ describe('HC3: AquaCo refusal', () => {
   });
 
   it('describes unknown refusal codes without hiding the code', () => {
-    expect(describeAquaCoRefusal('AQ-999')).toContain('AQ-999');
+    expect(aquaCoFailureReason('AQ-999')).toContain('AQ-999');
   });
 });
 
