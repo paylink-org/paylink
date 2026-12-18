@@ -19,6 +19,6 @@ export function databaseOptions(
     migrationsRun: false,
     entities: [],
     migrations: [join(import.meta.dirname, 'migrations', '*.js')],
-    extra: { connectionTimeoutMillis: 2000 },
+    extra: { connectionTimeoutMillis: 10000, max: 20 },
   };
 }

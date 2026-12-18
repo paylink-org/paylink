@@ -29,6 +29,7 @@ import {
   type FeeQuotePort,
   type FraudCheckPort,
   type PaymentStore,
+  type TxContext,
   type WalletPort,
 } from './payment-ports.js';
 
@@ -401,7 +402,9 @@ export class PayBillService {
               pushTarget: customer.pushTarget,
               email: customer.email,
               state: PaymentState.Completed,
-              biller: payment.billerCode,            businessDate: payment.createdAt.toISOString().slice(0, 10),            providerReference: payment.billerReference,
+              biller: payment.billerCode,
+              businessDate: payment.createdAt.toISOString().slice(0, 10),
+              providerReference: payment.billerReference,
               amountMinor: payment.amountMinor,
               feeMinor: payment.feeMinor,
             };
@@ -458,7 +461,11 @@ export class PayBillService {
               phone: customer.phone,
               pushTarget: customer.pushTarget,
               email: customer.email,
-              biller: payment.billerCode, businessDate: payment.createdAt.toISOString().slice(0, 10), providerReference: payment.billerReference, amountMinor: payment.amountMinor, state: PaymentState.Failed,
+              biller: payment.billerCode,
+              businessDate: payment.createdAt.toISOString().slice(0, 10),
+              providerReference: payment.billerReference,
+              amountMinor: payment.amountMinor,
+              state: PaymentState.Failed,
               reason: result.reason,
             };
           }
@@ -632,6 +639,7 @@ export class PayBillService {
             cmd.customerId,
             priced.catalog.code,
             priced.billerReference,
+            tx,
           );
           if (activeInTx) {
             return { kind: 'existing', payment: activeInTx };
@@ -816,13 +824,14 @@ export class PayBillService {
     customerId: string,
     billerCode: string | undefined,
     billerReference: string | undefined,
+    tx?: TxContext,
   ): Promise<PaymentRecord | null> {
     const code = billerCode?.trim();
     const reference = billerReference?.trim();
     if (!code || !reference) {
       return null;
     }
-    return this.deps.store.findActiveByBill(customerId, code, reference);
+    return this.deps.store.findActiveByBill(customerId, code, reference, tx);
   }
 
   private async price(
