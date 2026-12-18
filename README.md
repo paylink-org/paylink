@@ -211,7 +211,7 @@ Implemented in the Phase 2 stack (293 unit tests, 46 e2e tests against Postgres,
 - **Notifications:** Observer-based delivery with PostgreSQL retry queue and attempt history.
 - **Reconciliation:** daily settlement import/report with replay safety and Unknown resolution.
 
-Design notes: [ADR — idempotency and hold/release](docs/adr-idempotency-hold-release.md) · [How a payment moves (one page)](docs/payment-flow-one-page.md) · [Agent commission & settlement](docs/agent-commission-settlement.md).
+Design notes: [ADR — idempotency and hold/release](docs/adr-idempotency-hold-release.md) · [How a payment moves (one page)](docs/payment-flow-one-page.md) · [Agent commission & settlement](docs/agent-commission-settlement.md) · [Pattern notes — State & Command](docs/pattern-notes-state-command.md).
 
 ### Running the tests
 
@@ -339,7 +339,7 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 - **Designs:** [`docs/design/`](docs/design/) — source diagrams.
 - **AI log:** [`docs/prompt-log.md`](docs/prompt-log.md) — team-owned.
 - **Project baseline:** [`docs/project-baseline.md`](docs/project-baseline.md).
-- **Phase 2 evidence:** [`docs/tdd-evidence.md`](docs/tdd-evidence.md), [`docs/gate-checklist.md`](docs/gate-checklist.md), [`docs/adr-idempotency-hold-release.md`](docs/adr-idempotency-hold-release.md), [`docs/payment-flow-one-page.md`](docs/payment-flow-one-page.md), [`docs/agent-commission-settlement.md`](docs/agent-commission-settlement.md).
+- **Phase 2 evidence:** [`docs/tdd-evidence.md`](docs/tdd-evidence.md), [`docs/gate-checklist.md`](docs/gate-checklist.md), [`docs/adr-idempotency-hold-release.md`](docs/adr-idempotency-hold-release.md), [`docs/payment-flow-one-page.md`](docs/payment-flow-one-page.md), [`docs/agent-commission-settlement.md`](docs/agent-commission-settlement.md), [`docs/pattern-notes-state-command.md`](docs/pattern-notes-state-command.md).
 
 ---
 
