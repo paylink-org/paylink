@@ -17,7 +17,11 @@ import {
 import { PaymentState } from '../domain/payment-state.js';
 import { nextUnknownRequeryAt } from '../domain/unknown-requery.js';
 import type { PaymentEvents, PaymentOutcome } from '../payment-events.js';
-import type { IdempotencyService } from './idempotency.js';
+import {
+  IdempotencyKeyError,
+  validateIdempotencyKey,
+  type IdempotencyService,
+} from './idempotency.js';
 import {
   ActivePaymentConflictError,
   InsufficientFundsError,
@@ -126,12 +130,14 @@ export class PayBillService {
     if (!cmd.customerId?.trim()) {
       throw new PayBillError('A customer id is required', 400, 'VALIDATION');
     }
-    if (!cmd.idempotencyKey?.trim()) {
-      throw new PayBillError(
-        'An Idempotency-Key header is required',
-        400,
-        'IDEMPOTENCY_KEY_REQUIRED',
-      );
+    let idempotencyKey: string;
+    try {
+      idempotencyKey = validateIdempotencyKey(cmd.idempotencyKey);
+    } catch (error) {
+      if (error instanceof IdempotencyKeyError) {
+        throw new PayBillError(error.message, 400, 'IDEMPOTENCY_KEY_REQUIRED');
+      }
+      throw error;
     }
     const payload = {
       billerCode: cmd.billerCode,
@@ -142,9 +148,9 @@ export class PayBillService {
     };
     return this.deps.idempotency.execute(
       cmd.customerId,
-      cmd.idempotencyKey,
+      idempotencyKey,
       payload,
-      () => this.doPay(cmd),
+      () => this.doPay({ ...cmd, idempotencyKey }),
     );
   }
 
