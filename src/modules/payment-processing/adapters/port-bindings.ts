@@ -1,4 +1,5 @@
 import type { Provider } from '@nestjs/common';
+import { PostgresDeliveries } from '../../notifications/adapters/postgres-deliveries.js';
 import {
   AUDIT_PORT,
   BILLER_CATALOG_PORT,
@@ -83,12 +84,6 @@ export class NotConfiguredLedgerQuery implements LedgerQueryPort {
   }
 }
 
-export class NotConfiguredNotificationStatus implements NotificationStatusPort {
-  async deliveriesForPayment(): Promise<never> {
-    return notConfigured('NotificationStatusPort');
-  }
-}
-
 export class NotConfiguredAudit implements AuditPort {
   async record(): Promise<void> {
     notConfigured('AuditPort');
@@ -106,8 +101,12 @@ export const portBindingProviders: Provider[] = [
   },
   { provide: AUDIT_PORT, useClass: NotConfiguredAudit },
   { provide: LEDGER_QUERY_PORT, useClass: NotConfiguredLedgerQuery },
+  PostgresDeliveries,
   {
     provide: NOTIFICATION_STATUS_PORT,
-    useClass: NotConfiguredNotificationStatus,
+    inject: [PostgresDeliveries],
+    useFactory: (store: PostgresDeliveries): NotificationStatusPort => ({
+      deliveriesForPayment: (reference) => store.byReference(reference),
+    }),
   },
 ];
