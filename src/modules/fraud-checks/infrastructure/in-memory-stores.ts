@@ -1,20 +1,58 @@
-import type { AccountBlockStore, AttemptLog } from '../domain/fraud-check.js';
+import { randomUUID } from 'node:crypto';
+import type {
+  AccountBlockStore,
+  VelocityUsageStore,
+} from '../domain/fraud-check.js';
 
-export class InMemoryAttemptLog implements AttemptLog {
-  private readonly attempts = new Map<string, Date[]>();
+interface Reservation {
+  id: string;
+  at: Date;
+  confirmed: boolean;
+}
 
-  record(customerId: string, at: Date): Promise<void> {
-    const list = this.attempts.get(customerId) ?? [];
-    list.push(at);
-    this.attempts.set(customerId, list);
+export class InMemoryVelocityUsageStore implements VelocityUsageStore {
+  private readonly reservations = new Map<string, Reservation[]>();
+
+  /**
+   * Atomic under concurrency: the count check and the insert happen in one
+   * synchronous body with no await between them, so on Node's single thread
+   * no concurrent request can interleave and slip past the limit. A database
+   * binding must preserve this with one atomic statement/transaction.
+   */
+  tryReserve(
+    customerId: string,
+    at: Date,
+    since: Date,
+    maxPayments: number,
+  ): Promise<string | null> {
+    const list = (this.reservations.get(customerId) ?? []).filter(
+      (r) => r.at.getTime() > since.getTime(),
+    );
+    if (list.length >= maxPayments) {
+      this.reservations.set(customerId, list);
+      return Promise.resolve(null);
+    }
+    const id = randomUUID();
+    list.push({ id, at, confirmed: false });
+    this.reservations.set(customerId, list);
+    return Promise.resolve(id);
+  }
+
+  release(customerId: string, reservationId: string): Promise<void> {
+    const list = this.reservations.get(customerId) ?? [];
+    this.reservations.set(
+      customerId,
+      list.filter((r) => r.id !== reservationId || r.confirmed),
+    );
     return Promise.resolve();
   }
 
-  countSince(customerId: string, since: Date): Promise<number> {
-    const list = this.attempts.get(customerId) ?? [];
-    return Promise.resolve(
-      list.filter((at) => at.getTime() > since.getTime()).length,
+  confirm(customerId: string, reservationId: string): Promise<void> {
+    const entry = (this.reservations.get(customerId) ?? []).find(
+      (r) => r.id === reservationId,
     );
+    if (entry) entry.confirmed = true;
+    return Promise.resolve();
   }
 }
 
