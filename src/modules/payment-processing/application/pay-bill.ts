@@ -30,6 +30,7 @@ import {
   type FeeQuotePort,
   type FraudCheckPort,
   type PaymentStore,
+  type TxContext,
   type WalletPort,
 } from './payment-ports.js';
 
@@ -403,7 +404,7 @@ export class PayBillService {
               email: customer.email,
               state: PaymentState.Completed,
               biller: payment.billerCode,
-              businessDate: cairoCalendarDay(payment.createdAt),
+              businessDate: payment.createdAt.toISOString().slice(0, 10),
               providerReference: payment.billerReference,
               amountMinor: payment.amountMinor,
               feeMinor: payment.feeMinor,
@@ -462,7 +463,7 @@ export class PayBillService {
               pushTarget: customer.pushTarget,
               email: customer.email,
               biller: payment.billerCode,
-              businessDate: cairoCalendarDay(payment.createdAt),
+              businessDate: payment.createdAt.toISOString().slice(0, 10),
               providerReference: payment.billerReference,
               amountMinor: payment.amountMinor,
               state: PaymentState.Failed,
@@ -643,6 +644,7 @@ export class PayBillService {
             cmd.customerId,
             priced.catalog.code,
             priced.billerReference,
+            tx,
           );
           if (activeInTx) {
             return { kind: 'existing', payment: activeInTx };
@@ -827,13 +829,14 @@ export class PayBillService {
     customerId: string,
     billerCode: string | undefined,
     billerReference: string | undefined,
+    tx?: TxContext,
   ): Promise<PaymentRecord | null> {
     const code = billerCode?.trim();
     const reference = billerReference?.trim();
     if (!code || !reference) {
       return null;
     }
-    return this.deps.store.findActiveByBill(customerId, code, reference);
+    return this.deps.store.findActiveByBill(customerId, code, reference, tx);
   }
 
   private async price(

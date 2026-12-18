@@ -139,8 +139,12 @@ export class PostgresPaymentStore implements PaymentStore {
     customerId: string,
     billerCode: string,
     billerReference: string,
+    tx?: TxContext,
   ): Promise<PaymentRecord | null> {
-    const rows = await this.db.query<PaymentRow[]>(
+    // Inside a transaction, reuse its connection: a second pool checkout
+    // while holding one deadlocks the pool under load.
+    const manager = tx ? this.manager(tx) : this.db.manager;
+    const rows = await manager.query<PaymentRow[]>(
       `
     SELECT ${PAYMENT_COLUMNS} FROM payments
     WHERE customer_id = $1 AND biller_code = $2 AND biller_reference = $3
@@ -149,7 +153,7 @@ export class PostgresPaymentStore implements PaymentStore {
       [customerId, billerCode, billerReference],
     );
     const row = rows[0];
-    return row ? this.withHistory(this.db.manager, row) : null;
+    return row ? this.withHistory(manager, row) : null;
   }
 
   async saveLifecycle(tx: TxContext, payment: PaymentRecord): Promise<void> {

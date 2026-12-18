@@ -74,7 +74,16 @@ export interface WalletPort {
   /** Atomically check available >= total and move available -> held. */
   hold(
     tx: TxContext,
-    cmd: { paymentReference: string; customerId: string; totalMinor: bigint; amountMinor?: bigint; feeMinor?: bigint; billerCode?: string; service?: string; agentId?: string },
+    cmd: {
+      paymentReference: string;
+      customerId: string;
+      totalMinor: bigint;
+      amountMinor?: bigint;
+      feeMinor?: bigint;
+      billerCode?: string;
+      service?: string;
+      agentId?: string;
+    },
   ): Promise<void>;
   /** Hold -> final charge: amount to biller payable, fee to fee income. */
   captureHold(
@@ -89,7 +98,16 @@ export interface WalletPort {
   /** Hold -> available again. */
   releaseHold(
     tx: TxContext,
-    cmd: { paymentReference: string; customerId: string; totalMinor: bigint; amountMinor?: bigint; feeMinor?: bigint; billerCode?: string; service?: string; agentId?: string },
+    cmd: {
+      paymentReference: string;
+      customerId: string;
+      totalMinor: bigint;
+      amountMinor?: bigint;
+      feeMinor?: bigint;
+      billerCode?: string;
+      service?: string;
+      agentId?: string;
+    },
   ): Promise<void>;
   /**
    * Agent commission (configured % of fee) to the agent wallet, with a
@@ -256,6 +274,7 @@ export interface PaymentStore {
     customerId: string,
     billerCode: string,
     billerReference: string,
+    tx?: TxContext,
   ): Promise<PaymentRecord | null>;
   /**
    * Persist state fields + append new transition/rejected-attempt rows.
