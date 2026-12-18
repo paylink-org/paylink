@@ -44,6 +44,37 @@ export class IdempotencyTimeoutError extends Error {
   }
 }
 
+export class IdempotencyKeyError extends Error {
+  readonly statusCode = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = 'IdempotencyKeyError';
+  }
+}
+
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+
+/** Validate an Idempotency-Key header value; returns the trimmed key. */
+export function validateIdempotencyKey(
+  key: string | null | undefined,
+): string {
+  const trimmed = key?.trim() ?? '';
+  if (!trimmed) {
+    throw new IdempotencyKeyError('An Idempotency-Key header is required');
+  }
+  if (trimmed.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+    throw new IdempotencyKeyError(
+      `Idempotency-Key must be at most ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`,
+    );
+  }
+  if ([...trimmed].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)) {
+    throw new IdempotencyKeyError(
+      'Idempotency-Key must not contain whitespace or control characters',
+    );
+  }
+  return trimmed;
+}
+
 export type IdempotencyStatus = 'in_progress' | 'completed' | 'failed';
 
 export interface IdempotencyRecord {
