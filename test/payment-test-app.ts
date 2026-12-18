@@ -5,8 +5,28 @@ import { NotificationDeliveries1797408000000 } from '../src/database/migrations/
 import { SettlementReports1797408100000 } from '../src/database/migrations/1797408100000-SettlementReports.js';
 import { IdempotencyRecords1797408200000 } from '../src/database/migrations/1797408200000-IdempotencyRecords.js';
 import { Payments1797408300000 } from '../src/database/migrations/1797408300000-Payments.js';
+import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/1797548400000-AccountsWalletLedger.js';
+import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
+import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
+import { CompletedPaymentRefunds1797548700000 } from '../src/database/migrations/1797548700000-CompletedPaymentRefunds.js';
+import { DailyTotalsIndexes1797548800000 } from '../src/database/migrations/1797548800000-DailyTotalsIndexes.js';
+import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
+import { CatalogFraudPersistence1797549000000 } from '../src/database/migrations/1797549000000-CatalogFraudPersistence.js';
+
+/** Schema the production ports need on top of the payment tables. */
+const realPortMigrations = [
+  AccountsWalletLedger1797548400000,
+  RuntimeRules1797548500000,
+  AuditIntegrity1797548600000,
+  CompletedPaymentRefunds1797548700000,
+  DailyTotalsIndexes1797548800000,
+  WalletMoneySafety1797548900000,
+  CatalogFraudPersistence1797549000000,
+];
 
 export async function startPaymentTestApp(options?: {
+  /** Run every migration so the production ports work unmocked. */
+  realPorts?: boolean;
   configure?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 }) {
   const schema = 'payments_' + randomUUID().replaceAll('-', '');
@@ -38,6 +58,10 @@ export async function startPaymentTestApp(options?: {
     await settlements.up(runner);
     await idempotency.up(runner);
     await payments.up(runner);
+    if (options?.realPorts) {
+      for (const Migration of realPortMigrations)
+        await new Migration().up(runner);
+    }
   } finally {
     await runner.release();
   }
@@ -48,6 +72,11 @@ export async function startPaymentTestApp(options?: {
     try {
       await app.close();
       await db.initialize();
+      if (options?.realPorts) {
+        // ponytail: the schema is throwaway, so skip seven down() migrations.
+        await db.query('DROP SCHEMA ' + schema + ' CASCADE');
+        return;
+      }
       const runner = db.createQueryRunner();
       try {
         await payments.down(runner);
