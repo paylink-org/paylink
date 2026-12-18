@@ -266,6 +266,33 @@ The build passed, although npm warned that some existing development dependencie
 
 **Evidence** · [Decision record](design/payment-broker.md) and [Compose outage tests](../test/broker.compose-spec.ts).
 
+### S-06 · Broker integration review
+
+**Date** 18 December 2026
+
+**Author and stage** Sharaf with Codex, Phase 2 verification
+
+**Tool and model** OpenAI Codex, GPT-6
+
+**Prompt**
+
+> Review ClickUp again and the repo after pull, and check if there is anything I can do. Go ahead, do them one by one and then update my tickets on ClickUp.
+
+**Answer summary** · Compared payment publication with the merged broker implementation. Restored the API producer, connected the delivery lookup and added type checking and the worker outage suite to CI.
+
+**Verdict** · Corrected the interpretation of the second outage failure. The first failure left Notifications stopped, so the second test could start with both workers offline. Restore both workers after each case to keep the two results independent.
+
+### Corrections index
+
+| Entry | Change and reason |
+| --- | --- |
+| S-01 | Shut down workers before dropping tables to prevent late queries. |
+| S-02 | Move settlement decisions into the application so database code only handles persistence. |
+| S-03 | Publish the failure through the Observer to catch a broken subscription. |
+| S-04 | Check persisted payment state during retries because a frozen event cannot reveal a reversal. |
+| S-05 | Declare the Redis client explicitly after the container failed to publish. |
+| S-06 | Restore workers between outage tests to avoid cascading failures. |
+
 ## Phase 2 · Salma
 
 ### Task #5 · Fee and commission Strategy
