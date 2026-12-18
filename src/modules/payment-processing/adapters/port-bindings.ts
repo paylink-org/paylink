@@ -7,7 +7,6 @@ import { AUDIT_LOG, type AuditLog } from '../../audit/domain/audit-log.js';
 import { BillerCatalogService } from '../../biller-catalog/biller-catalog.service.js';
 import { FeeCalculator } from '../../fees-commissions/domain/fee-calculator.js';
 import { FraudChain } from '../../fraud-checks/domain/fraud-chain.js';
-import { PostgresDeliveries } from '../../notifications/adapters/postgres-deliveries.js';
 import { loadFraudConfig } from '../../fraud-checks/fraud-config.js';
 import {
   AUDIT_PORT, BILLER_CATALOG_PORT, CUSTOMER_DIRECTORY_PORT, FEE_QUOTE_PORT,
@@ -77,7 +76,10 @@ export class RealWallet implements WalletPort {
 @Injectable()
 export class RealFraudCheck implements FraudCheckPort {
   constructor(private readonly chain: FraudChain) {}
-  async check(cmd: Parameters<FraudCheckPort['check']>[0]) {
+  async check(
+    tx: Parameters<FraudCheckPort['check']>[0],
+    cmd: Parameters<FraudCheckPort['check']>[1],
+  ) {
     const config = loadFraudConfig();
     const dailyLimit = cmd.verificationLevel === 'Verified'
       ? config.dailyLimitVerifiedMinor : config.dailyLimitBasicMinor;
@@ -85,6 +87,10 @@ export class RealFraudCheck implements FraudCheckPort {
       return { allowed: false as const, reason: 'daily limit exceeded' };
     }
     const result = await this.chain.evaluate({
+      // Payment tx: velocity/block stores run on its connection (NFR-02)
+      // and commit/roll back with the payment; confirm() below reuses it
+      // via the handle closure, never a second connection.
+      tx,
       customerId: cmd.customerId, billAmountMinor: cmd.amountMinor,
       verificationLevel: cmd.verificationLevel === 'Verified' ? 'verified' : 'basic',
       now: cmd.now,
@@ -117,14 +123,18 @@ const SEED: BillerCatalogEntry[] = [
 export class RealBillerCatalog implements BillerCatalogPort {
   constructor(private readonly catalog: BillerCatalogService) {}
   async getBiller(code: string): Promise<BillerCatalogEntry | null> {
-    const found = (await this.catalog.listActive())
-      .find((b) => b.code.toLowerCase() === code.trim().toLowerCase());
+    // FR-6: look up any status — a disabled biller must reject payments,
+    // never fall through to the active seed entry below.
+    const found = await this.catalog.findByCode(code);
     if (found) return {
       code: found.code, service: found.serviceType, active: found.status === 'active',
       inquirySupported: found.code !== 'TopUpNet', fullBillOnly: found.code === 'AquaCo',
       requiredFields: found.inputFields.filter((f) => f.required).map((f) => f.name),
       minAmountMinor: found.minAmountMinor, maxAmountMinor: found.maxAmountMinor,
     };
+    // Seed fallback only before the catalog migration has populated rows;
+    // once populated, absent means unknown (no resurrecting deleted billers).
+    if (!(await this.catalog.isEmpty())) return null;
     return SEED.find((b) => b.code.toLowerCase() === code.trim().toLowerCase()) ?? null;
   }
 }
@@ -191,6 +201,16 @@ export class RealLedgerQuery implements LedgerQueryPort {
   }
 }
 
+@Injectable()
+export class RealNotificationStatus implements NotificationStatusPort {
+  constructor(@InjectDataSource() private readonly db: DataSource) {}
+  async deliveriesForPayment(reference: string) {
+    return this.db.query(
+      `SELECT channel, status, attempts FROM notification_deliveries
+       WHERE payment_reference=$1 ORDER BY channel`, [reference]);
+  }
+}
+
 export const portBindingProviders: Provider[] = [
   { provide: WALLET_PORT, useClass: RealWallet },
   { provide: FRAUD_CHECK_PORT, useClass: RealFraudCheck },
@@ -199,12 +219,5 @@ export const portBindingProviders: Provider[] = [
   { provide: CUSTOMER_DIRECTORY_PORT, useClass: RealCustomerDirectory },
   { provide: AUDIT_PORT, useClass: RealAudit },
   { provide: LEDGER_QUERY_PORT, useClass: RealLedgerQuery },
-  PostgresDeliveries,
-  {
-    provide: NOTIFICATION_STATUS_PORT,
-    inject: [PostgresDeliveries],
-    useFactory: (store: PostgresDeliveries): NotificationStatusPort => ({
-      deliveriesForPayment: (reference) => store.byReference(reference),
-    }),
-  },
+  { provide: NOTIFICATION_STATUS_PORT, useClass: RealNotificationStatus },
 ];
