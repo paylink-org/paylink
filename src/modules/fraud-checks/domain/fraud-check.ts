@@ -64,6 +64,7 @@ export interface DailyTotalsReader {
 export interface AttemptLog {
   record(customerId: string, at: Date): Promise<void>;
   countSince(customerId: string, since: Date): Promise<number>;
+}
 /**
  * Velocity usage with reserve/release semantics.
  *
