@@ -29,6 +29,7 @@ export class VelocityCheck implements FraudCheck {
       now,
       since,
       this.config.velocityMaxPayments,
+      context.tx,
     );
     if (reservationId !== null) {
       const usage = this.usage;
@@ -36,14 +37,17 @@ export class VelocityCheck implements FraudCheck {
         approved: true,
         velocity: {
           reservationId,
-          release: () => usage.release(customerId, reservationId),
-          confirm: () => usage.confirm(customerId, reservationId),
+          // Same tx as the reservation: confirming/releasing an
+          // uncommitted row from another connection would block on it
+          // while the payment tx waits for this chain (deadlock).
+          release: () => usage.release(customerId, reservationId, context.tx),
+          confirm: () => usage.confirm(customerId, reservationId, context.tx),
         },
       };
     }
 
     const until = new Date(now.getTime() + this.config.blockDurationMs);
-    await this.blocks.block(customerId, until);
+    await this.blocks.block(customerId, until, context.tx);
     return {
       approved: false,
       rule: 'VELOCITY',
