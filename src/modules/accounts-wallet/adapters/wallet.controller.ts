@@ -14,6 +14,14 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { egpToMinor, minorToEgp } from '../../../common/money.js';
 import { AccountsService } from '../application/accounts.service.js';
 import { WalletService } from '../application/wallet.service.js';
@@ -85,11 +93,21 @@ function topUpDetails(
   throw new BadRequestException('Method must be card or cash');
 }
 
+@ApiTags('Accounts')
 @Controller('customers')
 export class AccountsController {
   constructor(private readonly accounts: AccountsService) {}
 
   @Post()
+  @ApiOperation({ summary: 'Register a customer and open a wallet' })
+  @ApiBody({
+    schema: { type: 'object', description: 'Customer registration details' },
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Customer, account and empty wallet',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid registration data' })
   async register(@Body() input: unknown) {
     const registration = await this.accounts.registerCustomer(input);
     return {
@@ -102,12 +120,19 @@ export class AccountsController {
   }
 }
 
+@ApiTags('Wallet')
+@ApiBearerAuth()
 @Controller('wallets')
 @UseGuards(WalletActorGuard)
 export class WalletController {
   constructor(private readonly wallets: WalletService) {}
 
   @Get(':id/balance')
+  @ApiOperation({ summary: 'Available and held balance in EGP' })
+  @ApiParam({ name: 'id', description: 'Wallet UUID' })
+  @ApiResponse({ status: 200, description: 'Balance' })
+  @ApiResponse({ status: 401, description: 'Missing or invalid token' })
+  @ApiResponse({ status: 403, description: 'Not your wallet' })
   async balance(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: ActorRequest,
@@ -116,6 +141,11 @@ export class WalletController {
   }
 
   @Get(':id/ledger')
+  @ApiOperation({ summary: 'Wallet ledger history' })
+  @ApiParam({ name: 'id', description: 'Wallet UUID' })
+  @ApiResponse({ status: 200, description: 'Ledger entries' })
+  @ApiResponse({ status: 401, description: 'Missing or invalid token' })
+  @ApiResponse({ status: 403, description: 'Not your wallet' })
   async history(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() request: ActorRequest,
@@ -129,6 +159,23 @@ export class WalletController {
   }
 
   @Post(':id/top-ups')
+  @ApiOperation({ summary: 'Top up a wallet by card or cash' })
+  @ApiParam({ name: 'id', description: 'Wallet UUID' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['amount', 'method'],
+      properties: {
+        amount: { type: 'string', example: '100.00' },
+        method: { type: 'string', enum: ['card', 'cash'] },
+        reference: { type: 'string' },
+        cardOutcome: { type: 'string', enum: ['accepted', 'declined'] },
+      },
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Top-up result and new balance' })
+  @ApiResponse({ status: 400, description: 'Invalid amount or method' })
+  @ApiResponse({ status: 401, description: 'Missing or invalid token' })
   @HttpCode(HttpStatus.OK)
   async topUp(
     @Param('id', ParseUUIDPipe) id: string,

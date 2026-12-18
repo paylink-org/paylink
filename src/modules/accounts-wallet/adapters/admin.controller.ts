@@ -10,6 +10,14 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { RuntimeRulesService } from '../../fees-commissions/runtime-rules.service.js';
 import { AccountsService } from '../application/accounts.service.js';
 import { type ActorRequest, WalletActorGuard } from './wallet-actor.guard.js';
@@ -19,6 +27,8 @@ function actor(request: ActorRequest) {
   return request.walletActor;
 }
 
+@ApiTags('Admin')
+@ApiBearerAuth()
 @Controller('admin')
 @UseGuards(WalletActorGuard)
 export class AdminRulesController {
@@ -28,11 +38,22 @@ export class AdminRulesController {
   ) {}
 
   @Get('rules')
+  @ApiOperation({ summary: 'Admin: list runtime fee and limit rules' })
+  @ApiResponse({ status: 200, description: 'Rules and current values' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   list(@Req() request: ActorRequest) {
     return this.rules.list(actor(request));
   }
 
   @Patch('rules/:rule')
+  @ApiOperation({ summary: 'Admin: change one runtime rule' })
+  @ApiParam({ name: 'rule' })
+  @ApiBody({
+    schema: { type: 'object', required: ['value'], properties: { value: {} } },
+  })
+  @ApiResponse({ status: 200, description: 'Updated rule' })
+  @ApiResponse({ status: 400, description: 'Supply a single value field' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   update(
     @Req() request: ActorRequest,
     @Param('rule') rule: string,
@@ -54,6 +75,13 @@ export class AdminRulesController {
   }
 
   @Patch('customers/:id/verification')
+  @ApiOperation({ summary: 'Admin: upgrade a customer verification level' })
+  @ApiParam({ name: 'id', description: 'Customer UUID' })
+  @ApiBody({
+    schema: { type: 'object', properties: { reason: { type: 'string' } } },
+  })
+  @ApiResponse({ status: 200, description: 'Customer upgraded' })
+  @ApiResponse({ status: 403, description: 'Admin role required' })
   verify(
     @Req() request: ActorRequest,
     @Param('id', ParseUUIDPipe) id: string,
