@@ -6,9 +6,11 @@ import {
   Inject,
   Param,
   Post,
+  Req,
   Res,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
+import { verifyRequestSignature } from '../../../common/hmac-signature.js';
 import {
   BillerInquiryRejectedError,
   BillerNotConfiguredError,
@@ -23,6 +25,10 @@ import {
 import type { PaymentResponse } from '../domain/payment-record.js';
 import { PaymentState } from '../domain/payment-state.js';
 
+/** DI token for the TopUpNet callback HMAC secret (config-bound). */
+export const TOPUPNET_CALLBACK_SECRET = Symbol('TOPUPNET_CALLBACK_SECRET');
+export const TOPUPNET_CALLBACK_PATH = '/callbacks/topupnet';
+
 /**
  * HTTP surface for orchestration.
  *
@@ -30,6 +36,10 @@ import { PaymentState } from '../domain/payment-state.js';
  * arrives in the `x-customer-id` header. This is a stated placeholder for
  * the discussion, to be replaced by the accounts/auth module — the service
  * layer already takes customerId explicitly, so only this file changes.
+ *
+ * TopUpNet callbacks settle/refund payments, so they must carry a valid
+ * HMAC-SHA256 `x-signature` over method+path+body (ElectroCo pattern);
+ * forged/missing signatures get 401 before any state is touched.
  *
  * Status mapping: Completed 201, Unknown/accepted-pending 202
  * "still confirming", Refunded 200 with state+reason, Rejected 422,
@@ -40,6 +50,8 @@ import { PaymentState } from '../domain/payment-state.js';
 export class PaymentsController {
   constructor(
     @Inject(PayBillService) private readonly payBill: PayBillService,
+    @Inject(TOPUPNET_CALLBACK_SECRET)
+    private readonly topUpNetCallbackSecret: string = '',
   ) {}
 
   @Post('payments/inquiry')
@@ -106,13 +118,32 @@ export class PaymentsController {
     }
   }
 
-  /** TopUpNet callback; duplicate/conflicting callbacks settle safely. */
+  /**
+   * TopUpNet callback; HMAC-authenticated before anything is read or
+   * settled. Duplicate/conflicting signed callbacks settle safely.
+   */
   @Post('callbacks/topupnet')
   async topUpNetCallback(
     @Body() body: Record<string, unknown>,
+    @Headers('x-signature') signature: string | undefined,
     @Res() res: Response,
+    @Req() req?: Request & { rawBody?: Buffer },
   ): Promise<void> {
     try {
+      const authenticated = verifyRequestSignature({
+        secret: this.topUpNetCallbackSecret,
+        method: 'POST',
+        path: TOPUPNET_CALLBACK_PATH,
+        body: req?.rawBody ? req.rawBody.toString('utf8') : body,
+        signature,
+      });
+      if (!authenticated) {
+        throw new PayBillError(
+          'Invalid callback signature',
+          401,
+          'INVALID_SIGNATURE',
+        );
+      }
       const reference =
         typeof body.paymentReference === 'string'
           ? body.paymentReference

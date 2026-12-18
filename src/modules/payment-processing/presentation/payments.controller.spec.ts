@@ -5,7 +5,15 @@ import {
 import { IdempotencyConflictError } from '../application/idempotency.js';
 import { PayBillError } from '../application/payment-ports.js';
 import { PaymentState } from '../domain/payment-state.js';
-import { PaymentsController } from './payments.controller.js';
+import { signCanonicalBody } from '../../../common/hmac-signature.js';
+import {
+  PaymentsController,
+  TOPUPNET_CALLBACK_PATH,
+} from './payments.controller.js';
+
+const CALLBACK_SECRET = 'test-callback-secret';
+const signCallback = (callbackBody: unknown, secret = CALLBACK_SECRET) =>
+  signCanonicalBody(secret, 'POST', TOPUPNET_CALLBACK_PATH, callbackBody);
 
 function setup() {
   const service = {
@@ -41,7 +49,7 @@ function setup() {
       conflict: false,
     })),
   };
-  const controller = new PaymentsController(service as never);
+  const controller = new PaymentsController(service as never, CALLBACK_SECRET);
   const res = {
     statusCode: 0,
     body: undefined as unknown,
@@ -130,16 +138,52 @@ describe('PaymentsController status mapping', () => {
     expect(res.statusCode).toBe(404);
   });
 
-  it('callback validates shape and reports settled state', async () => {
+  it('signed callback validates shape and reports settled state', async () => {
     const { controller, res } = setup();
+    const callbackBody = { paymentReference: 'pay-1', status: 'completed' };
     await controller.topUpNetCallback(
-      { paymentReference: 'pay-1', status: 'completed' },
+      callbackBody,
+      signCallback(callbackBody),
       res as never,
     );
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ state: PaymentState.Completed });
 
-    await controller.topUpNetCallback({ status: 'completed' }, res as never);
+    const malformed = { status: 'completed' };
+    await controller.topUpNetCallback(
+      malformed,
+      signCallback(malformed),
+      res as never,
+    );
     expect(res.statusCode).toBe(400);
+  });
+
+  it('forged, missing, or wrong-secret callback -> 401, never settled', async () => {
+    const { controller, service, res } = setup();
+    const callbackBody = { paymentReference: 'pay-1', status: 'completed' };
+
+    await controller.topUpNetCallback(callbackBody, undefined, res as never);
+    expect(res.statusCode).toBe(401);
+    expect(res.body).toMatchObject({ code: 'INVALID_SIGNATURE' });
+
+    await controller.topUpNetCallback(callbackBody, 'deadbeef', res as never);
+    expect(res.statusCode).toBe(401);
+
+    await controller.topUpNetCallback(
+      callbackBody,
+      signCallback(callbackBody, 'attacker-secret'),
+      res as never,
+    );
+    expect(res.statusCode).toBe(401);
+
+    // Valid signature for a different body (tampered status).
+    await controller.topUpNetCallback(
+      { paymentReference: 'pay-1', status: 'failed' },
+      signCallback(callbackBody),
+      res as never,
+    );
+    expect(res.statusCode).toBe(401);
+
+    expect(service.handleBillerCallback).not.toHaveBeenCalled();
   });
 });
