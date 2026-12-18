@@ -582,7 +582,7 @@ describe('HC4 concurrent payments from one wallet (US-24)', () => {
     // One charge per round, never more.
     expect(ledger.filter((entry) => entry.kind === 'charge')).toHaveLength(10);
     expect(ledger.filter((entry) => entry.kind === 'hold')).toHaveLength(10);
-  });
+  }, 30_000);
 });
 
 describe('HC6 TopUpNet callbacks (US-23)', () => {

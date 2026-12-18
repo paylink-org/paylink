@@ -37,6 +37,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint:check
+      - run: npx tsc --noEmit
       - run: npm run build
       - name: Run unit tests with domain coverage
         id: domain-coverage
@@ -53,3 +54,4 @@ jobs:
           if-no-files-found: error
       - run: npm run database:setup
       - run: npm run test:e2e
+      - run: npm run test:broker
