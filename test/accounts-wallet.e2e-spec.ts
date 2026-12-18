@@ -8,9 +8,11 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { validateEnvironment } from '../src/config/environment.js';
 import { databaseOptions } from '../src/database/options.js';
+import { Payments1797408300000 } from '../src/database/migrations/1797408300000-Payments.js';
 import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/1797548400000-AccountsWalletLedger.js';
 import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
 import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
+import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
 import { AccountsWalletModule } from '../src/modules/accounts-wallet/accounts-wallet.module.js';
 import { PostgresWalletStore } from '../src/modules/accounts-wallet/adapters/postgres-wallet-store.js';
 import {
@@ -29,6 +31,7 @@ import {
   type AuditLog,
 } from '../src/modules/audit/domain/audit-log.js';
 import { FeeCalculator } from '../src/modules/fees-commissions/domain/fee-calculator.js';
+import { retainedFeeQuote } from './retained-fee-quote.js';
 
 const schema = 'wallet_' + randomUUID().replaceAll('-', '');
 const migration = new AccountsWalletLedger1797548400000();
@@ -43,9 +46,14 @@ let app: INestApplication;
 let db: DataSource;
 let accounts: AccountsService;
 let wallets: WalletService;
+let legacyHold: {
+  customer: AccountRegistration;
+  agent: AccountRegistration;
+  reference: string;
+  retainedReference: string;
+};
 let sequence = 0;
 let schemaCreated = false;
-let migrated = false;
 
 function details(name = 'Synthetic customer') {
   return { name, phone: '010' + (++sequence).toString().padStart(8, '0') };
@@ -73,16 +81,21 @@ async function customerWithMoney(amountMinor = 100000n) {
   return customer;
 }
 
-function holdFor(
+async function holdFor(
   customer: AccountRegistration,
   agent?: AccountRegistration,
-): HoldRequest {
+): Promise<HoldRequest> {
   return {
     customerId: customer.account.id,
     actorId: (agent ?? customer).account.id,
     ...(agent ? { agentId: agent.account.id } : {}),
     paymentReference: randomUUID(),
-    quote: originalQuote,
+    quote: await wallets.issueFeeQuote({
+      customerId: customer.account.id,
+      billerCode: 'ELECTROCO',
+      ruleKey: 'electricity',
+      amountMinor: originalQuote.amountMinor,
+    }),
   };
 }
 
@@ -123,32 +136,112 @@ beforeAll(async () => {
     { current_schema: schema },
   ]);
   const runner = db.createQueryRunner();
+  accounts = fixture.get(AccountsService);
+  wallets = fixture.get(WalletService);
   try {
+    await new Payments1797408300000().up(runner);
     await migration.up(runner);
     await rulesMigration.up(runner);
     await auditMigration.up(runner);
-    migrated = true;
+    // Persist a genuine pre-upgrade hold with the previous schema so the
+    // migration must retain the funds and backfill its commission snapshot.
+    const customer = await customerWithMoney(80000n);
+    const agent = await accounts.provisionAccount('agent', details());
+    const reference = randomUUID();
+    const retainedReference = randomUUID();
+    legacyHold = { customer, agent, reference, retainedReference };
+    await db.transaction(async (tx) => {
+      const store = new PostgresWalletStore();
+      const wallet = await store.lockWallet(tx, walletId(customer));
+      if (!wallet) throw new Error('Legacy fixture wallet missing');
+      for (const paymentReference of [reference, retainedReference]) {
+        await tx.query(
+          `
+        INSERT INTO holds(wallet_id,payment_reference,agent_account_id,bill_amount,fee_amount,total)
+        VALUES ($1,$2,$3,350.00,2.50,352.50)
+      `,
+          [wallet.id, paymentReference, agent.account.id],
+        );
+        const audit = await fixture.get<AuditLog>(AUDIT_LOG).append(
+          {
+            actorId: agent.account.id,
+            action: 'Hold',
+            reason: 'Pre-upgrade reservation',
+            entityType: 'payment',
+            entityId: paymentReference,
+            reference: paymentReference,
+            amountMinor: 35250n,
+          },
+          tx,
+        );
+        await store.append(tx, audit.id, paymentReference, [
+          {
+            ledgerAccountId: wallet.ledgerAccountId,
+            bucket: 'Available',
+            direction: 'Debit',
+            kind: 'Hold',
+            amountMinor: 35250n,
+          },
+          {
+            ledgerAccountId: wallet.ledgerAccountId,
+            bucket: 'Held',
+            direction: 'Credit',
+            kind: 'Hold',
+            amountMinor: 35250n,
+          },
+        ]);
+      }
+      await tx.query(
+        `INSERT INTO payments(reference,customer_id,agent_id,biller_code,biller_reference,
+          amount_minor,fee_minor,total_minor,commission_minor,state)
+         VALUES ($1,$2,$3,'ElectroCo','legacy-meter',35000,250,35250,75,'FundsHeld')`,
+        [retainedReference, customer.account.id, agent.account.id],
+      );
+    });
+    await new WalletMoneySafety1797548900000().up(runner);
   } finally {
     await runner.release();
   }
-  accounts = fixture.get(AccountsService);
-  wallets = fixture.get(WalletService);
   await app.init();
+});
+
+it('upgrades and replays legacy active holds with and without retained commission evidence', async () => {
+  const { customer, agent, reference, retainedReference } = legacyHold;
+  for (const [paymentReference, commissionMinor] of [
+    [reference, 100n],
+    [retainedReference, 75n],
+  ] as const) {
+    expect(
+      await wallets.hold({
+        customerId: customer.account.id,
+        agentId: agent.account.id,
+        actorId: agent.account.id,
+        paymentReference,
+        quote: originalQuote,
+      }),
+    ).toMatchObject({
+      outcome: 'existing',
+      hold: { quoteId: null, commissionMinor, status: 'Active' },
+    });
+    expect(await ledgerRows(paymentReference)).toHaveLength(2);
+    await wallets.finalize({
+      paymentReference,
+      actorId: null,
+      evidence: 'confirmed_success',
+      reason: 'Verified legacy confirmation',
+    });
+  }
+  expect(
+    await wallets.getBalance(walletId(customer), customer.account.id),
+  ).toEqual({ availableMinor: 9500n, heldMinor: 0n });
+  expect(
+    await wallets.getBalance(walletId(agent), agent.account.id),
+  ).toMatchObject({ availableMinor: 175n });
 });
 
 afterAll(async () => {
   try {
-    if (migrated) {
-      const runner = db.createQueryRunner();
-      try {
-        await auditMigration.down(runner);
-        await rulesMigration.down(runner);
-        await migration.down(runner);
-      } finally {
-        await runner.release();
-      }
-    }
-    if (schemaCreated) await db.query('DROP SCHEMA ' + schema);
+    if (schemaCreated) await db.query('DROP SCHEMA ' + schema + ' CASCADE');
   } finally {
     await app?.close();
     vi.unstubAllEnvs();
@@ -231,6 +324,10 @@ it('checks wallet ownership, credits card and agent cash, and rejects declined a
   await client.get(`${path}/balance`).expect(401);
   await client
     .get(`${path}/balance`)
+    .set('x-actor-id', customer.account.id)
+    .expect(401);
+  await client
+    .get(`${path}/balance`)
     .set('Authorization', 'Bearer invalid')
     .expect(401);
   await client
@@ -289,6 +386,60 @@ it('checks wallet ownership, credits card and agent cash, and rejects declined a
     balance: { available: '500.00' },
   });
   expect(await ledgerRows(declinedReference)).toEqual([]);
+  const declinedRequest = {
+    amount: '500.00',
+    method: 'card',
+    cardOutcome: 'declined',
+    reference: declinedReference,
+  };
+  const declineReplay = await client
+    .post(`${path}/top-ups`)
+    .set('Authorization', authorization(customer))
+    .send(declinedRequest)
+    .expect(200);
+  expect(declineReplay.body.outcome).toBe('declined');
+  for (const changed of [
+    { ...declinedRequest, cardOutcome: 'accepted' },
+    { ...declinedRequest, amount: '501.00' },
+  ]) {
+    await client
+      .post(`${path}/top-ups`)
+      .set('Authorization', authorization(customer))
+      .send(changed)
+      .expect(409);
+  }
+  await client
+    .post(`${path}/top-ups`)
+    .set('Authorization', authorization(agent))
+    .send({ amount: '500.00', method: 'cash', reference: declinedReference })
+    .expect(409);
+  await expect(
+    wallets.credit({
+      walletId: walletId(customer),
+      actorId: null,
+      amountMinor: 50000n,
+      reference: declinedReference,
+      reason: 'Conflicting credit',
+    }),
+  ).rejects.toThrow(/declined card/);
+  expect(
+    await db.query(
+      `
+    SELECT action, actor_account_id AS actor, entity_id, amount::text, new_value
+    FROM audit_records WHERE reference=$1
+  `,
+      [declinedReference],
+    ),
+  ).toEqual([
+    {
+      action: 'CardTopUpDeclined',
+      actor: customer.account.id,
+      entity_id: walletId(customer),
+      amount: '500.00',
+      new_value: { outcome: 'declined' },
+    },
+  ]);
+  expect(await ledgerRows(declinedReference)).toEqual([]);
   for (const amount of ['0.00', '-1.00', '1.001', 500]) {
     await client
       .post(`${path}/top-ups`)
@@ -338,13 +489,157 @@ it('checks wallet ownership, credits card and agent cash, and rejects declined a
   ]);
 });
 
+it('serializes a declined and accepted top-up sharing one reference across wallets', async () => {
+  const first = await accounts.registerCustomer(details());
+  const second = await accounts.registerCustomer(details());
+  const reference = randomUUID();
+  const results = await Promise.all([
+    request(app.getHttpServer())
+      .post(`/wallets/${walletId(first)}/top-ups`)
+      .set('Authorization', authorization(first))
+      .send({
+        amount: '10.00',
+        method: 'card',
+        cardOutcome: 'declined',
+        reference,
+      }),
+    request(app.getHttpServer())
+      .post(`/wallets/${walletId(second)}/top-ups`)
+      .set('Authorization', authorization(second))
+      .send({
+        amount: '10.00',
+        method: 'card',
+        cardOutcome: 'accepted',
+        reference,
+      }),
+  ]);
+  expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+  const [audit] = await db.query(
+    'SELECT count(*)::int AS count FROM audit_records WHERE reference=$1',
+    [reference],
+  );
+  expect(audit.count).toBe(1);
+  expect((await ledgerRows(reference)).length).toBe(
+    results[1].status === 200 ? 1 : 0,
+  );
+  expect(
+    (await wallets.getBalance(walletId(first), first.account.id))
+      .availableMinor,
+  ).toBe(0n);
+  expect(
+    (await wallets.getBalance(walletId(second), second.account.id))
+      .availableMinor,
+  ).toBe(results[1].status === 200 ? 1000n : 0n);
+});
+
+it('enforces the production simulation gate at the wallet service and leaves cash available', async () => {
+  const customer = await accounts.registerCustomer(details());
+  const agent = await accounts.provisionAccount('agent', details());
+  const reference = randomUUID();
+  const topUp = {
+    walletId: walletId(customer),
+    actorId: customer.account.id,
+    amountMinor: 1000n,
+    reference,
+    method: 'card' as const,
+    cardOutcome: 'accepted' as const,
+  };
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.stubEnv('ALLOW_SIMULATED_CARD_TOPUP', 'false');
+  try {
+    await expect(wallets.topUp(topUp)).rejects.toThrow(
+      /disabled in production/,
+    );
+    await expect(
+      wallets.topUp({
+        walletId: walletId(customer),
+        actorId: agent.account.id,
+        amountMinor: 1000n,
+        reference: randomUUID(),
+        method: 'cash',
+      }),
+    ).resolves.toMatchObject({ outcome: 'credited' });
+    expect(await ledgerRows(reference)).toEqual([]);
+    vi.stubEnv('ALLOW_SIMULATED_CARD_TOPUP', 'true');
+    await expect(wallets.topUp(topUp)).resolves.toMatchObject({
+      outcome: 'credited',
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    vi.stubEnv('PGOPTIONS', '-c search_path=' + schema);
+  }
+});
+
+it('rejects forged, mismatched and foreign fee quotes before reserving any money', async () => {
+  const customer = await customerWithMoney();
+  const other = await customerWithMoney();
+  const quote = await wallets.issueFeeQuote({
+    customerId: customer.account.id,
+    billerCode: 'ELECTROCO',
+    ruleKey: 'electricity',
+    amountMinor: 35000n,
+  });
+  const otherQuote = await wallets.issueFeeQuote({
+    customerId: other.account.id,
+    billerCode: 'ELECTROCO',
+    ruleKey: 'electricity',
+    amountMinor: 35000n,
+  });
+  for (const invalid of [
+    originalQuote,
+    { ...quote, feeMinor: 100n, totalMinor: 35100n },
+    { ...quote, feeMinor: 35001n, totalMinor: 70001n },
+    { ...quote, ruleKey: 'water' },
+    { ...quote, billerCode: 'AQUACO' },
+    { ...quote, quoteId: randomUUID() },
+    otherQuote,
+  ]) {
+    const reference = randomUUID();
+    await expect(
+      wallets.hold({
+        customerId: customer.account.id,
+        actorId: customer.account.id,
+        paymentReference: reference,
+        quote: invalid,
+      }),
+    ).rejects.toThrow(/server-issued pricing terms/);
+    expect(await ledgerRows(reference)).toEqual([]);
+  }
+  expect(
+    await wallets.getBalance(walletId(customer), customer.account.id),
+  ).toEqual({ availableMinor: 100000n, heldMinor: 0n });
+  const reference = randomUUID();
+  expect(
+    await wallets.hold({
+      customerId: customer.account.id,
+      actorId: customer.account.id,
+      paymentReference: reference,
+      quote,
+    }),
+  ).toMatchObject({
+    outcome: 'reserved',
+    hold: { quoteId: quote.quoteId, commissionMinor: 0n },
+  });
+  await expect(
+    db.query('UPDATE wallet_fee_quotes SET fee_amount=0 WHERE id=$1', [
+      quote.quoteId,
+    ]),
+  ).rejects.toThrow(/append-only/);
+  await expect(
+    db.query(
+      'UPDATE holds SET commission_amount=1.00 WHERE payment_reference=$1',
+      [reference],
+    ),
+  ).rejects.toThrow(/immutable/);
+});
+
 it('reserves the original quote and captures exactly once with fee income and an agent commission', async () => {
   const customer = await customerWithMoney();
   const agent = await accounts.provisionAccount(
     'agent',
     details('Synthetic agent'),
   );
-  const command = holdFor(customer, agent);
+  const command = await holdFor(customer, agent);
   const competing = await Promise.all([
     wallets.hold(command),
     wallets.hold(command),
@@ -462,8 +757,12 @@ it('supports unlimited exact top-ups and captures a zero-fee agent payment witho
     .expect(200);
   expect(topUp.body.balance.available).toBe(amount);
   const command = {
-    ...holdFor(customer, agent),
-    quote: { amountMinor: 12000n, feeMinor: 0n, totalMinor: 12000n },
+    ...(await holdFor(customer, agent)),
+    quote: await retainedFeeQuote(db.manager, customer.account.id, {
+      amountMinor: 12000n,
+      feeMinor: 0n,
+      totalMinor: 12000n,
+    }),
   };
   await wallets.hold(command);
   await wallets.finalize({
@@ -491,7 +790,7 @@ it('supports unlimited exact top-ups and captures a zero-fee agent payment witho
 
 it('releases after verified refusal exactly once, records no fee or commission, and restores funds', async () => {
   const customer = await customerWithMoney();
-  const command = holdFor(customer);
+  const command = await holdFor(customer);
   await wallets.hold(command);
   const refusal = {
     paymentReference: command.paymentReference,
@@ -612,8 +911,8 @@ it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
   'HC4 race %i: only one of two simultaneous payments can reserve a 400 EGP wallet',
   async (run) => {
     const customer = await customerWithMoney(40000n);
-    const first = holdFor(customer);
-    const second = holdFor(customer);
+    const first = await holdFor(customer);
+    const second = await holdFor(customer);
     expect(first.paymentReference).not.toBe(second.paymentReference);
     expect(
       await wallets.getBalance(walletId(customer), customer.account.id),
@@ -730,7 +1029,7 @@ it.each(Array.from({ length: 10 }, (_, index) => index + 1))(
 
 it('rolls back a hold when the caller transaction or its audit append fails', async () => {
   const customer = await customerWithMoney();
-  const rejected = holdFor(customer);
+  const rejected = await holdFor(customer);
   await expect(
     db.transaction(async (tx) => {
       expect((await wallets.hold(rejected, tx)).outcome).toBe('reserved');
@@ -748,9 +1047,9 @@ it('rolls back a hold when the caller transaction or its audit append fails', as
     auditFailure,
     app.get(FeeCalculator),
   );
-  const second = holdFor(customer);
+  const second = await holdFor(customer);
   await expect(failing.hold(second)).rejects.toThrow('Audit unavailable');
-  const third = holdFor(customer);
+  const third = await holdFor(customer);
   await db.transaction(async (tx) => {
     await expect(failing.hold(third, tx)).rejects.toThrow('Audit unavailable');
     // Even a caller which handles the failure and commits its own work leaves no partial hold.

@@ -101,6 +101,8 @@ docker compose up --build
 
 Compose runs PostgreSQL, Redis, the mock billers, the API and separate notifications and reconciliation workers. The one-shot `migrate` service applies migrations and prepares the restricted application login before the API and workers start. Check [API health](http://localhost:3000/health) for `status: "ok"` and a database status of `up`.
 
+The API also waits for all three mock-biller HTTP endpoints. The API, migration, mock billers and both Redis-backed workers use the same application image. For commit-tagged images, the main-triggered Compose workflow, and the tested rollback procedure, see [deployment and rollback](docs/design/deployment.md).
+
 To inspect or stop the stack:
 
 ```bash
@@ -131,6 +133,8 @@ Development environment variables:
 > PostgreSQL data survives `docker compose down`. Once the database volume is initialized, changing the schema-owner password in `.env` does not change that database user's password. The database setup service prepares the application login and refreshes its restricted permissions. Compose supplies only the application login to the API container.
 
 Outside Compose, use the schema owner's `DB_USER`, `DB_PASSWORD` and separate `DB_APP_USER`, `DB_APP_PASSWORD` for `npm run database:setup`. For API and worker processes, set `DB_USER` and `DB_PASSWORD` to the restricted application login. Provide `DB_HOST` and `DB_NAME` for both. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535. The Docker image defaults to `NODE_ENV=production`. Local Compose defaults to `development` for the simulated billers. To run Compose in production mode, set `NODE_ENV=production` and provide a private `TOPUPNET_CALLBACK_SECRET`. Invalid configuration stops startup.
+
+Wallet registration is a public academic demo stub that creates Basic customers with empty wallets and random bearer credentials. Protected wallet routes require the bearer credential, with identity headers rejected. The card top-up is also simulated. In production mode it is disabled unless `ALLOW_SIMULATED_CARD_TOPUP=true` is explicitly set for a demo. See the [wallet contract](docs/design/wallet-contract.md) for retained fee quotes, commission snapshots, declined top-up audit and trusted internal payment ports.
 
 ### Health check
 

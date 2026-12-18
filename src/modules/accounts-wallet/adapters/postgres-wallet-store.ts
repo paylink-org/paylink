@@ -8,8 +8,11 @@ import type {
   LedgerEntry,
   LedgerPosting,
   WalletBalance,
+  WalletFeeQuote,
+  WalletFeeQuoteRequest,
   WalletRecord,
 } from '../domain/wallet.js';
+import type { FeeQuote } from '../../fees-commissions/domain/fee-calculator.js';
 
 const walletSelect = `SELECT w.id, w.account_id AS "accountId",
   w.ledger_account_id AS "ledgerAccountId", r.name AS role
@@ -18,7 +21,8 @@ const walletSelect = `SELECT w.id, w.account_id AS "accountId",
 const holdSelect = `SELECT h.id, h.wallet_id AS "walletId",
   w.account_id AS "customerId", h.agent_account_id AS "agentId",
   h.payment_reference AS "paymentReference", h.status,
-  h.bill_amount::text AS amount, h.fee_amount::text AS fee, h.total::text
+  h.bill_amount::text AS amount, h.fee_amount::text AS fee, h.total::text,
+  h.fee_quote_id AS "quoteId", h.commission_amount::text AS commission
   FROM holds h JOIN wallets w ON w.id=h.wallet_id`;
 
 const entrySelect = `SELECT e.id, e.ledger_account_id AS "ledgerAccountId",
@@ -27,19 +31,30 @@ const entrySelect = `SELECT e.id, e.ledger_account_id AS "ledgerAccountId",
   e.compensates_entry_id AS "compensatesEntryId", a.actor_account_id AS "actorId"
   FROM ledger_entries e JOIN audit_records a ON a.id=e.audit_record_id`;
 
-type HoldRow = Omit<HoldRecord, 'amountMinor' | 'feeMinor' | 'totalMinor'> & {
+type HoldRow = Omit<
+  HoldRecord,
+  'amountMinor' | 'feeMinor' | 'totalMinor' | 'commissionMinor'
+> & {
   amount: string;
   fee: string;
   total: string;
+  commission: string;
 };
 type EntryRow = Omit<LedgerEntry, 'amountMinor'> & { amount: string };
 
-function holdFromRow({ amount, fee, total, ...row }: HoldRow): HoldRecord {
+function holdFromRow({
+  amount,
+  fee,
+  total,
+  commission,
+  ...row
+}: HoldRow): HoldRecord {
   return {
     ...row,
     amountMinor: egpToMinor(amount),
     feeMinor: egpToMinor(fee),
     totalMinor: egpToMinor(total),
+    commissionMinor: egpToMinor(commission),
   };
 }
 
@@ -129,6 +144,18 @@ export class PostgresWalletStore {
     return row && entryFromRow(row);
   }
 
+  async captureEntries(
+    tx: EntityManager,
+    paymentReference: string,
+  ): Promise<LedgerEntry[]> {
+    const rows = await tx.query<EntryRow[]>(
+      `${entrySelect} WHERE e.reference=$1 AND a.action='Finalize'
+        AND a.entity_type='payment' AND a.entity_id=$1`,
+      [paymentReference],
+    );
+    return rows.map(entryFromRow);
+  }
+
   async creditOperation(
     tx: EntityManager,
     reference: string,
@@ -138,6 +165,79 @@ export class PostgresWalletStore {
       [reference],
     );
     return row && entryFromRow(row);
+  }
+
+  async declinedTopUp(tx: EntityManager, reference: string) {
+    const [row] = await tx.query<
+      {
+        walletId: string;
+        actorId: string | null;
+        amount: string;
+      }[]
+    >(
+      `SELECT entity_id AS "walletId", actor_account_id AS "actorId", amount::text
+       FROM audit_records WHERE reference=$1 AND entity_type='wallet'
+         AND action='CardTopUpDeclined'`,
+      [reference],
+    );
+    return (
+      row && {
+        walletId: row.walletId,
+        actorId: row.actorId,
+        amountMinor: egpToMinor(row.amount),
+      }
+    );
+  }
+
+  async issueFeeQuote(
+    tx: EntityManager,
+    request: WalletFeeQuoteRequest & { pricedAt: Date },
+    quote: FeeQuote,
+  ): Promise<WalletFeeQuote> {
+    const [row] = await tx.query<{ id: string }[]>(
+      `INSERT INTO wallet_fee_quotes
+         (customer_id,biller_code,rule_key,priced_at,bill_amount,fee_amount,total)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [
+        request.customerId,
+        request.billerCode,
+        request.ruleKey,
+        request.pricedAt,
+        minorToEgp(quote.amountMinor),
+        minorToEgp(quote.feeMinor),
+        minorToEgp(quote.totalMinor),
+      ],
+    );
+    return {
+      ...quote,
+      quoteId: row.id,
+      billerCode: request.billerCode,
+      ruleKey: request.ruleKey,
+    };
+  }
+
+  async matchesFeeQuote(
+    tx: EntityManager,
+    customerId: string,
+    quote: WalletFeeQuote,
+  ): Promise<boolean> {
+    const [row] = await tx.query<{ exists: boolean }[]>(
+      `SELECT EXISTS (
+        SELECT 1 FROM wallet_fee_quotes
+        WHERE id=$1 AND customer_id=$2 AND biller_code=$3 AND rule_key=$4
+          AND bill_amount=$5 AND fee_amount=$6 AND total=$7
+      )`,
+      [
+        quote.quoteId,
+        customerId,
+        quote.billerCode,
+        quote.ruleKey,
+        minorToEgp(quote.amountMinor),
+        minorToEgp(quote.feeMinor),
+        minorToEgp(quote.totalMinor),
+      ],
+    );
+    return row.exists;
   }
 
   async compensationExists(
@@ -191,10 +291,12 @@ export class PostgresWalletStore {
     tx: EntityManager,
     walletId: string,
     request: HoldRequest,
+    quoteId: string,
+    commissionMinor: bigint,
   ): Promise<HoldRecord | undefined> {
     const [row] = await tx.query<{ id: string }[]>(
-      `INSERT INTO holds (wallet_id,payment_reference,agent_account_id,bill_amount,fee_amount,total)
-       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (payment_reference) DO NOTHING RETURNING id`,
+      `INSERT INTO holds (wallet_id,payment_reference,agent_account_id,bill_amount,fee_amount,total,fee_quote_id,commission_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (payment_reference) DO NOTHING RETURNING id`,
       [
         walletId,
         request.paymentReference,
@@ -202,6 +304,8 @@ export class PostgresWalletStore {
         minorToEgp(request.quote.amountMinor),
         minorToEgp(request.quote.feeMinor),
         minorToEgp(request.quote.totalMinor),
+        quoteId,
+        minorToEgp(commissionMinor),
       ],
     );
     return (
@@ -215,6 +319,8 @@ export class PostgresWalletStore {
         amountMinor: request.quote.amountMinor,
         feeMinor: request.quote.feeMinor,
         totalMinor: request.quote.totalMinor,
+        quoteId,
+        commissionMinor,
       }
     );
   }

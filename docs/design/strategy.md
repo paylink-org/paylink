@@ -63,7 +63,7 @@ return {
 };
 ```
 
-Money is expressed as `bigint` piasters and rates as integer basis points. For nonnegative values, dividing `(amountMinor * rateBasisPoints + 5000n)` by `10000n` rounds half up. At 150 basis points, an EGP 1,001.00 mobile top-up gives 1,502 piasters in fees, or EGP 15.02. The same arithmetic gives EGP 1.00 commission on a retained EGP 2.50 fee at 40%. The [wallet](../../src/modules/accounts-wallet/application/wallet.service.ts) passes the held fee to `calculateCommission` during confirmed agent capture, using the rate configured at capture time.
+Money is expressed as `bigint` piasters and rates as integer basis points. For nonnegative values, dividing `(amountMinor * rateBasisPoints + 5000n)` by `10000n` rounds half up. At 150 basis points, an EGP 1,001.00 mobile top-up gives 1,502 piasters in fees, or EGP 15.02. The same arithmetic gives EGP 1.00 commission on a retained EGP 2.50 fee at 40%. The [wallet](../../src/modules/accounts-wallet/application/wallet.service.ts) calculates the commission at reservation time and keeps the resulting split on the hold for confirmed capture.
 
 A new service can use an existing rule kind without changing the calculator. Adding a new algorithm requires a strategy, a typed rule variant and a factory case. The [runtime admin API](wallet-contract.md#runtime-administration-fr-2-and-fr-24) exposes a fixed set of editable rule groups. The inquiry caller is responsible for persisting the returned quote and passing those saved terms at confirmation. The wallet tests verify retained pricing from hold through capture.
 

@@ -26,6 +26,15 @@ async function setRolePassword(
   }
 }
 
+/** Database ACLs are shared by schemas. Serialize concurrent role setup/cleanup. */
+export async function lockApplicationRoleGrants(
+  tx: EntityManager,
+): Promise<void> {
+  await tx.query(
+    "SELECT pg_advisory_xact_lock(hashtext('paylink.application-role-grants'))",
+  );
+}
+
 /** Run as the schema owner after migrations, never with the API credentials. */
 export async function configureApplicationRole(
   db: DataSource,
@@ -48,6 +57,7 @@ export async function configureApplicationRole(
   }
 
   await db.transaction(async (tx) => {
+    await lockApplicationRoleGrants(tx);
     const [location] = await tx.query<
       { owner: string; database: string; schema: string }[]
     >(
@@ -104,6 +114,16 @@ export async function configureApplicationRole(
       await tx.query(
         `REVOKE ALL ON TABLE ${schema}.migrations FROM PUBLIC, ${app}`,
       );
+    }
+    const [quotes] = await tx.query<{ exists: boolean }[]>(
+      'SELECT to_regclass($1) IS NOT NULL AS exists',
+      [`${schema}.wallet_fee_quotes`],
+    );
+    if (quotes.exists) {
+      await tx.query(`
+        REVOKE ALL ON TABLE ${schema}.wallet_fee_quotes FROM PUBLIC, ${app};
+        GRANT SELECT, INSERT ON TABLE ${schema}.wallet_fee_quotes TO ${app};
+      `);
     }
   });
 }

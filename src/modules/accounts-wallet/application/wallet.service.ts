@@ -17,6 +17,8 @@ import { FeeCalculator } from '../../fees-commissions/domain/fee-calculator.js';
 import { PostgresWalletStore } from '../adapters/postgres-wallet-store.js';
 import { isUuid } from '../domain/account.js';
 import type {
+  CapturedPayment,
+  CompletedRefundPosting,
   CreditRequest,
   CreditResult,
   FinalizeRequest,
@@ -33,6 +35,8 @@ import type {
   TopUpRequest,
   TopUpResult,
   WalletBalance,
+  WalletFeeQuote,
+  WalletFeeQuoteRequest,
   WalletRecord,
 } from '../domain/wallet.js';
 import { AccountsService, requirePermission } from './accounts.service.js';
@@ -57,6 +61,17 @@ function reasonOf(reason: string): string {
     throw new BadRequestException('A reason is required');
   }
   return reason.trim();
+}
+
+export function requireSimulatedCardTopUpEnabled(): void {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ALLOW_SIMULATED_CARD_TOPUP !== 'true'
+  ) {
+    throw new ForbiddenException(
+      'Simulated card top-up is disabled in production',
+    );
+  }
 }
 
 function posting(
@@ -167,6 +182,7 @@ export class WalletService {
 
       let kind: 'CardTopUp' | 'CashTopUp';
       if (request.method === 'card') {
+        requireSimulatedCardTopUpEnabled();
         requirePermission(actor, 'wallet.topup.card');
         if (wallet.accountId !== actor.id) {
           throw new ForbiddenException(
@@ -183,6 +199,32 @@ export class WalletService {
           if (await this.store.creditOperation(tx, reference)) {
             throw new ConflictException(
               'The operation reference was already used',
+            );
+          }
+          const existing = await this.store.declinedTopUp(tx, reference);
+          if (existing) {
+            if (
+              existing.walletId !== wallet.id ||
+              existing.actorId !== actor.id ||
+              existing.amountMinor !== request.amountMinor
+            ) {
+              throw new ConflictException(
+                'The operation reference was used with different terms',
+              );
+            }
+          } else {
+            await this.audit.append(
+              {
+                actorId: actor.id,
+                action: 'CardTopUpDeclined',
+                reason: 'Simulated card was declined',
+                entityType: 'wallet',
+                entityId: wallet.id,
+                reference,
+                amountMinor: request.amountMinor,
+                newValue: { outcome: 'declined' },
+              },
+              tx,
             );
           }
           return {
@@ -244,6 +286,11 @@ export class WalletService {
     request: CreditRequest,
     kind: 'CardTopUp' | 'CashTopUp' | 'Credit',
   ): Promise<CreditResult> {
+    if (await this.store.declinedTopUp(tx, request.reference)) {
+      throw new ConflictException(
+        'The operation reference was already used by a declined card',
+      );
+    }
     const existing = await this.store.creditOperation(tx, request.reference);
     if (existing) {
       if (
@@ -290,6 +337,67 @@ export class WalletService {
     };
   }
 
+  /** Trusted inquiry adapter supplies the server-side catalog pricing category. */
+  async issueFeeQuote(
+    request: WalletFeeQuoteRequest,
+    tx?: EntityManager,
+  ): Promise<WalletFeeQuote> {
+    positiveAmount(request.amountMinor);
+    if (
+      !isUuid(request.customerId) ||
+      typeof request.billerCode !== 'string' ||
+      !request.billerCode.trim() ||
+      typeof request.ruleKey !== 'string' ||
+      !request.ruleKey.trim()
+    ) {
+      throw new BadRequestException(
+        'Customer, biller and pricing category are required',
+      );
+    }
+    const pricedAt = request.pricedAt ?? new Date();
+    if (!(pricedAt instanceof Date) || !Number.isFinite(pricedAt.getTime())) {
+      throw new BadRequestException('Invalid quote pricing time');
+    }
+    const pricing = {
+      ...request,
+      customerId: request.customerId.toLowerCase(),
+      billerCode: request.billerCode.trim(),
+      ruleKey: request.ruleKey.trim(),
+      pricedAt,
+    };
+    return this.transact(tx, async (manager) => {
+      const customer = await this.accounts.getAccount(
+        pricing.customerId,
+        manager,
+      );
+      if (customer.role !== 'customer') {
+        throw new BadRequestException('Fee quotes require a customer account');
+      }
+      const quote = await this.fees.calculateFee(pricing, manager);
+      return this.store.issueFeeQuote(manager, pricing, quote);
+    });
+  }
+
+  private async requireIssuedQuote(
+    tx: EntityManager,
+    request: HoldRequest,
+  ): Promise<WalletFeeQuote> {
+    const quote = request.quote;
+    if (
+      !('quoteId' in quote) ||
+      !isUuid(quote.quoteId) ||
+      typeof quote.billerCode !== 'string' ||
+      typeof quote.ruleKey !== 'string' ||
+      quote.feeMinor > quote.amountMinor ||
+      !(await this.store.matchesFeeQuote(tx, request.customerId, quote))
+    ) {
+      throw new BadRequestException(
+        'The fee quote must match the original server-issued pricing terms',
+      );
+    }
+    return quote;
+  }
+
   /** Atomically reserve the exact original quote before the payment flow contacts a provider. */
   async hold(request: HoldRequest, tx?: EntityManager): Promise<HoldResult> {
     positiveAmount(request.quote.amountMinor);
@@ -313,11 +421,7 @@ export class WalletService {
       ...request,
       customerId: request.customerId.toLowerCase(),
       agentId: request.agentId?.toLowerCase(),
-      quote: {
-        amountMinor: request.quote.amountMinor,
-        feeMinor: request.quote.feeMinor,
-        totalMinor: request.quote.totalMinor,
-      },
+      quote: { ...request.quote },
       paymentReference: referenceOf(request.paymentReference),
     };
     return this.transact(tx, async (manager) => {
@@ -359,7 +463,12 @@ export class WalletService {
         manager,
         reserving.paymentReference,
       );
-      if (existing) return this.existingHold(existing, customer.id, reserving);
+      if (existing) {
+        const replay = this.existingHold(existing, customer.id, reserving);
+        if (existing.quoteId) await this.requireIssuedQuote(manager, reserving);
+        return replay;
+      }
+      const issued = await this.requireIssuedQuote(manager, reserving);
       const balance = await this.store.balance(
         manager,
         customer.ledgerAccountId,
@@ -371,7 +480,18 @@ export class WalletService {
         };
       }
 
-      const hold = await this.store.createHold(manager, customer.id, reserving);
+      const commissionMinor = reserving.agentId
+        ? await this.fees.calculateCommission(issued.feeMinor, manager)
+        : 0n;
+      if (commissionMinor < 0n || commissionMinor > issued.feeMinor)
+        throw new Error('Invalid agent commission');
+      const hold = await this.store.createHold(
+        manager,
+        customer.id,
+        reserving,
+        issued.quoteId,
+        commissionMinor,
+      );
       if (!hold) {
         const concurrent = await this.store.findHold(
           manager,
@@ -392,7 +512,12 @@ export class WalletService {
           entityId: hold.paymentReference,
           reference: hold.paymentReference,
           amountMinor: total,
-          newValue: { status: hold.status, holdId: hold.id },
+          newValue: {
+            status: hold.status,
+            holdId: hold.id,
+            quoteId: hold.quoteId,
+            commissionMinor: hold.commissionMinor,
+          },
         },
         [
           posting(
@@ -419,6 +544,9 @@ export class WalletService {
       existing.amountMinor !== request.quote.amountMinor ||
       existing.feeMinor !== request.quote.feeMinor ||
       existing.totalMinor !== request.quote.totalMinor ||
+      (existing.quoteId !== null &&
+        (!('quoteId' in request.quote) ||
+          existing.quoteId !== request.quote.quoteId)) ||
       existing.agentId !== (request.agentId ?? null)
     ) {
       throw new ConflictException(
@@ -522,6 +650,7 @@ export class WalletService {
     });
   }
 
+  /** Trusted payment adapter: the caller must authorize and verify the provider outcome. */
   async finalize(
     request: FinalizeRequest,
     tx?: EntityManager,
@@ -568,10 +697,7 @@ export class WalletService {
           posting(income, 'Available', 'Credit', 'ServiceFee', hold.feeMinor),
         );
         if (agent) {
-          const commission = await this.fees.calculateCommission(
-            hold.feeMinor,
-            manager,
-          );
+          const commission = hold.commissionMinor;
           if (commission < 0n || commission > hold.feeMinor)
             throw new Error('Invalid agent commission');
           if (commission > 0n)
@@ -615,6 +741,207 @@ export class WalletService {
     });
   }
 
+  /**
+   * Build the inverse of the actual capture postings. Both the captured hold
+   * and the immutable ledger must agree with the payment's original quote.
+   */
+  private async completedRefundPlan(
+    tx: EntityManager,
+    payment: CapturedPayment,
+  ) {
+    const reference = referenceOf(payment.paymentReference);
+    const { hold, customer, agent } = await this.lockHold(
+      tx,
+      reference,
+      true,
+    ).catch((error: unknown) => {
+      if (error instanceof NotFoundException)
+        throw new ConflictException('Completed payment has no captured hold');
+      throw error;
+    });
+    if (
+      hold.status !== 'Captured' ||
+      hold.customerId !== payment.customerId ||
+      hold.agentId !== payment.agentId ||
+      hold.amountMinor !== payment.amountMinor ||
+      hold.feeMinor !== payment.feeMinor ||
+      hold.totalMinor !== payment.totalMinor
+    ) {
+      throw new ConflictException(
+        'Completed payment has no matching captured hold',
+      );
+    }
+
+    const originals = await this.store.captureEntries(tx, reference);
+    const entries: (LedgerPosting & { compensatesEntryId: string })[] = [];
+    const reverse = (
+      ledgerAccountId: string,
+      bucket: LedgerBucket,
+      direction: LedgerDirection,
+      kind: LedgerKind,
+      amountMinor: bigint,
+      reversalKind: LedgerKind,
+    ) => {
+      const index = originals.findIndex(
+        (entry) =>
+          entry.ledgerAccountId === ledgerAccountId &&
+          entry.bucket === bucket &&
+          entry.direction === direction &&
+          entry.kind === kind &&
+          entry.amountMinor === amountMinor,
+      );
+      if (index === -1)
+        throw new ConflictException('Captured payment ledger is incomplete');
+      const [original] = originals.splice(index, 1);
+      entries.push({
+        ...posting(
+          ledgerAccountId,
+          'Available',
+          direction === 'Debit' ? 'Credit' : 'Debit',
+          reversalKind,
+          amountMinor,
+        ),
+        compensatesEntryId: original.id,
+      });
+    };
+
+    reverse(
+      customer.ledgerAccountId,
+      'Held',
+      'Debit',
+      'BillCharge',
+      hold.amountMinor,
+      'CompletedRefundBill',
+    );
+    let commissionMinor = 0n;
+    if (hold.feeMinor > 0n) {
+      const income = await this.store.feeIncomeAccount(tx);
+      reverse(
+        customer.ledgerAccountId,
+        'Held',
+        'Debit',
+        'ServiceFee',
+        hold.feeMinor,
+        'CompletedRefundFee',
+      );
+      reverse(
+        income,
+        'Available',
+        'Credit',
+        'ServiceFee',
+        hold.feeMinor,
+        'CompletedRefundFee',
+      );
+      if (agent) {
+        commissionMinor =
+          originals.find(
+            (entry) =>
+              entry.ledgerAccountId === agent.ledgerAccountId &&
+              entry.bucket === 'Available' &&
+              entry.direction === 'Credit' &&
+              entry.kind === 'AgentCommission',
+          )?.amountMinor ?? 0n;
+        if (commissionMinor > hold.feeMinor)
+          throw new ConflictException(
+            'Captured commission exceeds the original fee',
+          );
+        if (commissionMinor > 0n) {
+          reverse(
+            agent.ledgerAccountId,
+            'Available',
+            'Credit',
+            'AgentCommission',
+            commissionMinor,
+            'CommissionReversal',
+          );
+          reverse(
+            income,
+            'Available',
+            'Debit',
+            'AgentCommission',
+            commissionMinor,
+            'CommissionReversal',
+          );
+        }
+      }
+    }
+    if (originals.length !== 0)
+      throw new ConflictException(
+        'Captured payment ledger contains unexpected postings',
+      );
+
+    for (const entry of entries) {
+      if (await this.store.compensationExists(tx, entry.compensatesEntryId))
+        throw new ConflictException(
+          'Captured payment has already been compensated',
+        );
+    }
+    return { entries, commissionMinor, agent };
+  }
+
+  /** Returns the commission actually credited, independently of current fee rules. */
+  async inspectCompletedRefund(
+    payment: CapturedPayment,
+    tx: EntityManager,
+  ): Promise<bigint> {
+    if (!tx.queryRunner?.isTransactionActive)
+      throw new Error('An active refund transaction is required');
+    return this.transact(tx, async (manager) => {
+      const { commissionMinor } = await this.completedRefundPlan(
+        manager,
+        payment,
+      );
+      return commissionMinor;
+    });
+  }
+
+  /** All approval postings share the refund decision's active transaction. */
+  async postCompletedRefund(
+    request: CompletedRefundPosting,
+    tx: EntityManager,
+  ): Promise<void> {
+    if (!tx.queryRunner?.isTransactionActive)
+      throw new Error('An active refund transaction is required');
+    return this.transact(tx, async (manager) => {
+      const actor = await this.accounts.requireActor(request.actorId, manager);
+      requirePermission(actor, 'refund.decide');
+      const plan = await this.completedRefundPlan(manager, request);
+      if (plan.commissionMinor !== request.commissionMinor)
+        throw new ConflictException(
+          'Captured commission no longer matches the refund',
+        );
+      if (plan.agent && plan.commissionMinor > 0n) {
+        const balance = await this.store.balance(
+          manager,
+          plan.agent.ledgerAccountId,
+        );
+        if (balance.availableMinor < plan.commissionMinor)
+          throw new ConflictException(
+            'Agent balance cannot cover commission reversal',
+          );
+      }
+      await this.post(
+        manager,
+        {
+          actorId: actor.id,
+          action: 'RefundApproved',
+          reason: request.reason,
+          entityType: 'refund',
+          entityId: request.refundId,
+          reference: `refund:${request.refundId}`,
+          amountMinor: request.totalMinor,
+          oldValue: { status: 'Pending' },
+          newValue: {
+            status: 'Approved',
+            paymentReference: request.paymentReference,
+            commissionReversedMinor: plan.commissionMinor,
+          },
+        },
+        plan.entries,
+      );
+    });
+  }
+
   /** Correct an available-bucket wallet posting with a separate full inverse posting. */
   async compensateEntry(
     request: {
@@ -643,13 +970,24 @@ export class WalletService {
       if (
         !wallet ||
         entry.bucket !== 'Available' ||
-        ['Hold', 'Release', 'AgentCommission'].includes(entry.kind)
+        [
+          'Hold',
+          'Release',
+          'AgentCommission',
+          'CompletedRefundBill',
+          'CompletedRefundFee',
+          'CommissionReversal',
+        ].includes(entry.kind)
       ) {
         throw new ConflictException(
           'Payment postings must be corrected through their payment workflow',
         );
       }
       const existing = await this.store.creditOperation(manager, reference);
+      if (await this.store.declinedTopUp(manager, reference))
+        throw new ConflictException(
+          'The operation reference was already used by a declined card',
+        );
       if (existing) {
         if (
           existing.kind !== 'Compensation' ||

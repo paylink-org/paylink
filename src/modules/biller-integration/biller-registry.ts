@@ -63,25 +63,32 @@ export interface RegisteredBiller {
 }
 
 export function feeForRule(rule: FeeRuleConfig, amountMinor: bigint): bigint {
+  if (amountMinor < 0n) throw new Error('Bill amount must not be negative');
+  validateFeeRule('quote', rule);
+  let fee: bigint;
   switch (rule.kind) {
     case 'flat':
-      return rule.feeMinor;
+      fee = rule.feeMinor;
+      break;
     case 'percentage': {
       // Half-up: add half the divisor before integer division.
-      let fee = (amountMinor * BigInt(rule.basisPoints) + 5_000n) / 10_000n;
+      fee = (amountMinor * BigInt(rule.basisPoints) + 5_000n) / 10_000n;
       if (rule.minFeeMinor !== undefined && fee < rule.minFeeMinor) {
         fee = rule.minFeeMinor;
       }
       if (rule.maxFeeMinor !== undefined && fee > rule.maxFeeMinor) {
         fee = rule.maxFeeMinor;
       }
-      return fee;
+      break;
     }
     case 'tiered':
-      return amountMinor <= rule.thresholdMinor
-        ? rule.feeAtOrBelowMinor
-        : rule.feeAboveMinor;
+      fee =
+        amountMinor <= rule.thresholdMinor
+          ? rule.feeAtOrBelowMinor
+          : rule.feeAboveMinor;
+      break;
   }
+  return fee > amountMinor ? amountMinor : fee;
 }
 
 function validateFeeRule(code: string, rule: FeeRuleConfig): void {
@@ -102,6 +109,9 @@ function validateFeeRule(code: string, rule: FeeRuleConfig): void {
       }
       if (rule.minFeeMinor !== undefined && rule.minFeeMinor < 0n) {
         bad('minFeeMinor must not be negative');
+      }
+      if (rule.maxFeeMinor !== undefined && rule.maxFeeMinor < 0n) {
+        bad('maxFeeMinor must not be negative');
       }
       if (
         rule.maxFeeMinor !== undefined &&
