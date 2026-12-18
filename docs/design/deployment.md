@@ -45,4 +45,6 @@ node scripts/deployment-smoke.mjs verify /tmp/paylink-demo-smoke.json
 
 Compare the running application image IDs with the inspected previous image. Confirm the old wallet balance, the top-up ledger reference and broker results survive and both workers still process jobs. Rollback changes application images while preserving data volumes and applied migrations. If a schema or job-format change breaks backward compatibility, stop writes and job consumption and plan recovery with the release owner. A pre-upgrade backup can omit later transactions, so reconciliation is required before resuming payments.
 
+Migration `1797548900000-WalletMoneySafety` introduces a new wallet write contract. Use a compatible application image for rollback after this migration. Older images cannot reserve fresh holds without the retained quote and commission fields, and database capture validation rejects an incorrect commission split. Keep the retained pricing and declined-operation history during recovery.
+
 References. [Compose startup and wait options](https://docs.docker.com/reference/cli/docker/compose/up/) · [Compose file](../../docker-compose.yml) · [Smoke check](../../scripts/deployment-smoke.mjs) · [Deployment comparison](deployment-comparison.md)

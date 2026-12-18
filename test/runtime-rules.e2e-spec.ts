@@ -11,6 +11,7 @@ import { databaseOptions } from '../src/database/options.js';
 import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/1797548400000-AccountsWalletLedger.js';
 import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
 import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
+import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
 import { AccountsWalletModule } from '../src/modules/accounts-wallet/accounts-wallet.module.js';
 import { PostgresAccounts } from '../src/modules/accounts-wallet/adapters/postgres-accounts.js';
 import { PostgresWalletStore } from '../src/modules/accounts-wallet/adapters/postgres-wallet-store.js';
@@ -39,6 +40,7 @@ const migrations = [
   new AccountsWalletLedger1797548400000(),
   new RuntimeRules1797548500000(),
   new AuditIntegrity1797548600000(),
+  new WalletMoneySafety1797548900000(),
 ];
 const defaults = loadRuntimeRules({});
 const pricing = {
@@ -331,7 +333,10 @@ it('serializes concurrent edits and rolls configuration and verification back on
 });
 
 it('uses the original quote on hold and capture after a rule changes', async () => {
-  const original = await fees.calculateFee(pricing);
+  const original = await wallets.issueFeeQuote({
+    ...pricing,
+    customerId: customer.account.id,
+  });
   await update('fixed', { amountMinor: '400' }).expect(200);
   expect((await fees.calculateFee(pricing)).feeMinor).toBe(400n);
   const walletId = customer.account.walletId!;
@@ -376,6 +381,78 @@ it('uses the original quote on hold and capture after a rule changes', async () 
     availableMinor: 64750n,
     heldMinor: 0n,
   });
+});
+
+it('freezes the commission at hold time and uses updated rules only for subsequent holds', async () => {
+  const payer = await accounts.registerCustomer(details());
+  const agent = await accounts.provisionAccount('agent', details());
+  await wallets.credit({
+    walletId: payer.account.walletId!,
+    actorId: null,
+    amountMinor: 100000n,
+    reference: randomUUID(),
+    reason: 'Commission snapshot test',
+  });
+  const quote = await wallets.issueFeeQuote({
+    ...pricing,
+    customerId: payer.account.id,
+  });
+  const command = {
+    customerId: payer.account.id,
+    agentId: agent.account.id,
+    actorId: agent.account.id,
+    paymentReference: randomUUID(),
+    quote,
+  };
+  await update('commission', { rateBasisPoints: '4000' }).expect(200);
+  expect(await wallets.hold(command)).toMatchObject({
+    hold: { commissionMinor: 100n },
+  });
+  await update('commission', { rateBasisPoints: '9000' }).expect(200);
+  expect(await wallets.hold(command)).toMatchObject({
+    outcome: 'existing',
+    hold: { commissionMinor: 100n },
+  });
+  await expect(
+    db.query("UPDATE holds SET status='Captured' WHERE payment_reference=$1", [
+      command.paymentReference,
+    ]),
+  ).rejects.toThrow(/retained commission/);
+  const confirmation = {
+    actorId: null,
+    evidence: 'confirmed_success' as const,
+    reason: 'Biller confirmed',
+  };
+  await wallets.finalize({
+    ...confirmation,
+    paymentReference: command.paymentReference,
+  });
+  await wallets.finalize({
+    ...confirmation,
+    paymentReference: command.paymentReference,
+  });
+  expect(
+    (await wallets.getBalance(agent.account.walletId!, agent.account.id))
+      .availableMinor,
+  ).toBe(100n);
+  const next = { ...command, paymentReference: randomUUID() };
+  expect(await wallets.hold(next)).toMatchObject({
+    hold: { commissionMinor: 225n },
+  });
+  await wallets.finalize({
+    ...confirmation,
+    paymentReference: next.paymentReference,
+  });
+  expect(
+    (await wallets.getBalance(agent.account.walletId!, agent.account.id))
+      .availableMinor,
+  ).toBe(325n);
+  expect(
+    await db.query(
+      'SELECT commission_amount::text FROM holds WHERE payment_reference=$1',
+      [command.paymentReference],
+    ),
+  ).toEqual([{ commission_amount: '1.00' }]);
 });
 
 it('uses Cairo calendar day, committed payment states and live verification/limit edits in the shared fraud chain', async () => {
@@ -572,8 +649,8 @@ it('serializes concurrent daily-limit decisions and real holds for an agent-assi
         now,
       });
       if (!result.approved) return result.rule;
-      const quote = await fees.calculateFee(
-        { ...pricing, amountMinor: 6000n },
+      const quote = await wallets.issueFeeQuote(
+        { ...pricing, amountMinor: 6000n, customerId: payer.account.id },
         tx,
       );
       return (

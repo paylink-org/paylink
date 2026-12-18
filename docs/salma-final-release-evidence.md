@@ -61,3 +61,9 @@ The candidate results above describe the exact revision `af4d40a`. Subsequently,
 Both optional features use the real PostgreSQL wallet and ledger contracts. The production payment-orchestration adapters still require team integration. These later changes are candidates for team review through the combined Phase 2 pull request.
 
 The combined `salma-phase2-completion` candidate verifies the actual refund-request and support-approval routes together with the daily report, including same-day and later commission reversals. All 393 unit and 94 PostgreSQL e2e tests passed, with 89.91% domain line coverage. The fresh database applied nine migrations and contained 19 application tables. Lint and build passed.
+
+## Issue #23 money-safety follow-up
+
+The [wallet review issue](https://github.com/paylink-org/paylink/issues/23) recorded the earlier merge-safety concerns. PR #33 already included the fee caps and initial simulated-card gate. The subsequent issue fix retains server-issued fee quotes, validates new holds against them, snapshots commission at reservation time, preserves and audits declined top-up references, caps fees in the alternate biller registry and documents the demo authentication and trusted internal interfaces.
+
+The updated candidate passed 395 unit tests and 99 PostgreSQL e2e tests, with 89.91% domain line coverage. Fresh database setup applied ten migrations for 20 application tables. The money-safety migration rolled back and reapplied on an empty database. The tests cover legacy hold upgrades, forged pricing, changed commission configuration, declined-reference replay and cross-wallet concurrency, and database immutability. Build, lint, TypeScript no-emit and Compose configuration passed. The existing team-owned production payment adapters must use the new retained-quote contract when bound.

@@ -115,5 +115,15 @@ export async function configureApplicationRole(
         `REVOKE ALL ON TABLE ${schema}.migrations FROM PUBLIC, ${app}`,
       );
     }
+    const [quotes] = await tx.query<{ exists: boolean }[]>(
+      'SELECT to_regclass($1) IS NOT NULL AS exists',
+      [`${schema}.wallet_fee_quotes`],
+    );
+    if (quotes.exists) {
+      await tx.query(`
+        REVOKE ALL ON TABLE ${schema}.wallet_fee_quotes FROM PUBLIC, ${app};
+        GRANT SELECT, INSERT ON TABLE ${schema}.wallet_fee_quotes TO ${app};
+      `);
+    }
   });
 }

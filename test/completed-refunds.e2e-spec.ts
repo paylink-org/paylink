@@ -18,6 +18,7 @@ import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/17
 import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
 import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
 import { CompletedPaymentRefunds1797548700000 } from '../src/database/migrations/1797548700000-CompletedPaymentRefunds.js';
+import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
 import { PostgresAccounts } from '../src/modules/accounts-wallet/adapters/postgres-accounts.js';
 import { PostgresWalletStore } from '../src/modules/accounts-wallet/adapters/postgres-wallet-store.js';
 import {
@@ -33,6 +34,7 @@ import { PostgresAuditLog } from '../src/modules/audit/adapters/postgres-audit-l
 import { FeeCalculator } from '../src/modules/fees-commissions/domain/fee-calculator.js';
 import { RuntimeRulesService } from '../src/modules/fees-commissions/runtime-rules.service.js';
 import { PostgresRefundStore } from '../src/modules/payment-processing/refunds/postgres-refund-store.js';
+import { retainedFeeQuote } from './retained-fee-quote.js';
 
 const suffix = randomUUID().replaceAll('-', '');
 const schema = 'refund_test_' + suffix;
@@ -88,13 +90,18 @@ async function capturedPayment(
     reason: 'Fixture funding',
   });
   await source.transaction(async (tx) => {
+    const quote = await retainedFeeQuote(tx, customer.account.id, {
+      amountMinor,
+      feeMinor,
+      totalMinor: amountMinor + feeMinor,
+    });
     const held = await walletService.hold(
       {
         customerId: customer.account.id,
         actorId: agent?.account.id ?? customer.account.id,
         agentId: agent?.account.id,
         paymentReference: reference,
-        quote: { amountMinor, feeMinor, totalMinor: amountMinor + feeMinor },
+        quote,
       },
       tx,
     );
@@ -144,6 +151,7 @@ beforeAll(async () => {
       new AccountsWalletLedger1797548400000(),
       new RuntimeRules1797548500000(),
       new AuditIntegrity1797548600000(),
+      new WalletMoneySafety1797548900000(),
     ])
       await previous.up(runner);
 

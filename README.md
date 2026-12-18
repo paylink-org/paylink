@@ -134,6 +134,8 @@ Development environment variables:
 
 Outside Compose, use the schema owner's `DB_USER`, `DB_PASSWORD` and separate `DB_APP_USER`, `DB_APP_PASSWORD` for `npm run database:setup`. For API and worker processes, set `DB_USER` and `DB_PASSWORD` to the restricted application login. Provide `DB_HOST` and `DB_NAME` for both. `PORT` defaults to `3000`, `DB_PORT` to `5432`, and `NODE_ENV` to `development`. Ports must be integers from 1 to 65535. The Docker image defaults to `NODE_ENV=production`. Local Compose defaults to `development` for the simulated billers. To run Compose in production mode, set `NODE_ENV=production` and provide a private `TOPUPNET_CALLBACK_SECRET`. Invalid configuration stops startup.
 
+Wallet registration is a public academic demo stub that creates Basic customers with empty wallets and random bearer credentials. Protected wallet routes require the bearer credential, with identity headers rejected. The card top-up is also simulated. In production mode it is disabled unless `ALLOW_SIMULATED_CARD_TOPUP=true` is explicitly set for a demo. See the [wallet contract](docs/design/wallet-contract.md) for retained fee quotes, commission snapshots, declined top-up audit and trusted internal payment ports.
+
 ### Health check
 
 Compose checks **`GET /health`** for application/database readiness and uses `pg_isready` for PostgreSQL. Open the health URL in a browser or, optionally, run:

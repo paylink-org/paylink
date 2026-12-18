@@ -1,4 +1,7 @@
-import type { FeeQuote } from '../../fees-commissions/domain/fee-calculator.js';
+import type {
+  FeeQuote,
+  FeeRequest,
+} from '../../fees-commissions/domain/fee-calculator.js';
 
 export interface WalletRecord {
   id: string;
@@ -53,6 +56,16 @@ export interface LedgerEntry {
 
 export type HoldStatus = 'Active' | 'Captured' | 'Released';
 
+export interface WalletFeeQuote extends FeeQuote {
+  quoteId: string;
+  billerCode: string;
+  ruleKey: string;
+}
+
+export interface WalletFeeQuoteRequest extends FeeRequest {
+  customerId: string;
+}
+
 export interface HoldRecord extends FeeQuote {
   id: string;
   walletId: string;
@@ -60,6 +73,8 @@ export interface HoldRecord extends FeeQuote {
   agentId: string | null;
   paymentReference: string;
   status: HoldStatus;
+  quoteId: string | null;
+  commissionMinor: bigint;
 }
 
 export interface HoldRequest {
@@ -67,7 +82,9 @@ export interface HoldRequest {
   agentId?: string;
   actorId: string;
   paymentReference: string;
-  quote: FeeQuote;
+  // Plain quotes can only replay an existing pre-migration hold. New
+  // reservations require a persisted WalletFeeQuote issued by the server.
+  quote: FeeQuote | WalletFeeQuote;
 }
 
 export type HoldResult =

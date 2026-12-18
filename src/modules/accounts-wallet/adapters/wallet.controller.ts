@@ -10,13 +10,15 @@ import {
   ParseUUIDPipe,
   Post,
   Req,
-  ForbiddenException,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { egpToMinor, minorToEgp } from '../../../common/money.js';
 import { AccountsService } from '../application/accounts.service.js';
-import { WalletService } from '../application/wallet.service.js';
+import {
+  WalletService,
+  requireSimulatedCardTopUpEnabled,
+} from '../application/wallet.service.js';
 import type { TopUpRequest, WalletBalance } from '../domain/wallet.js';
 import { type ActorRequest, WalletActorGuard } from './wallet-actor.guard.js';
 
@@ -63,14 +65,7 @@ function topUpDetails(
     // Simulated card outcomes mint balance without a real charge, so they
     // are a dev/test harness only: production must explicitly opt in until
     // a payment gateway verifies the charge.
-    if (
-      process.env.NODE_ENV === 'production' &&
-      process.env.ALLOW_SIMULATED_CARD_TOPUP !== 'true'
-    ) {
-      throw new ForbiddenException(
-        'Simulated card top-up is disabled in production',
-      );
-    }
+    requireSimulatedCardTopUpEnabled();
     const cardOutcome = input.cardOutcome ?? 'accepted';
     if (cardOutcome !== 'accepted' && cardOutcome !== 'declined') {
       throw new BadRequestException(
@@ -89,6 +84,7 @@ function topUpDetails(
 export class AccountsController {
   constructor(private readonly accounts: AccountsService) {}
 
+  /** Public academic demo registration creates only Basic customer accounts. */
   @Post()
   async register(@Body() input: unknown) {
     const registration = await this.accounts.registerCustomer(input);

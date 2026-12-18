@@ -19,12 +19,14 @@ import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500
 import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
 import { CompletedPaymentRefunds1797548700000 } from '../src/database/migrations/1797548700000-CompletedPaymentRefunds.js';
 import { DailyTotalsIndexes1797548800000 } from '../src/database/migrations/1797548800000-DailyTotalsIndexes.js';
+import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
 import {
   AccountsService,
   type AccountRegistration,
 } from '../src/modules/accounts-wallet/application/accounts.service.js';
 import { WalletService } from '../src/modules/accounts-wallet/application/wallet.service.js';
 import { BillerCatalogService } from '../src/modules/biller-catalog/biller-catalog.service.js';
+import { retainedFeeQuote } from './retained-fee-quote.js';
 
 const suffix = randomUUID().replaceAll('-', '');
 const schema = 'daily_totals_' + suffix;
@@ -94,13 +96,18 @@ async function reserve(
   fee: bigint,
   assisted = false,
 ) {
+  const quote = await retainedFeeQuote(tx, customer.account.id, {
+    amountMinor: amount,
+    feeMinor: fee,
+    totalMinor: amount + fee,
+  });
   const result = await wallets.hold(
     {
       customerId: customer.account.id,
       actorId: assisted ? agent.account.id : customer.account.id,
       agentId: assisted ? agent.account.id : undefined,
       paymentReference: reference,
-      quote: { amountMinor: amount, feeMinor: fee, totalMinor: amount + fee },
+      quote,
     },
     tx,
   );
@@ -227,6 +234,7 @@ beforeAll(async () => {
       new AuditIntegrity1797548600000(),
       new CompletedPaymentRefunds1797548700000(),
       new DailyTotalsIndexes1797548800000(),
+      new WalletMoneySafety1797548900000(),
     ]) {
       await migration.up(runner);
     }

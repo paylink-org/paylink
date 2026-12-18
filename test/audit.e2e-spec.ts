@@ -12,6 +12,7 @@ import { databaseOptions } from '../src/database/options.js';
 import { AccountsWalletLedger1797548400000 } from '../src/database/migrations/1797548400000-AccountsWalletLedger.js';
 import { RuntimeRules1797548500000 } from '../src/database/migrations/1797548500000-RuntimeRules.js';
 import { AuditIntegrity1797548600000 } from '../src/database/migrations/1797548600000-AuditIntegrity.js';
+import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
 import { AccountsWalletModule } from '../src/modules/accounts-wallet/accounts-wallet.module.js';
 import { PostgresAccounts } from '../src/modules/accounts-wallet/adapters/postgres-accounts.js';
 import { PostgresWalletStore } from '../src/modules/accounts-wallet/adapters/postgres-wallet-store.js';
@@ -32,7 +33,6 @@ const suffix = randomUUID().replaceAll('-', '');
 const schema = 'audit_' + suffix;
 const appUser = 'audit_app_' + suffix;
 const password = randomUUID();
-const quote = { amountMinor: 35000n, feeMinor: 250n, totalMinor: 35250n };
 const legacyReference = randomUUID();
 let ownerDb: DataSource;
 let db: DataSource;
@@ -120,6 +120,7 @@ beforeAll(async () => {
       reason: 'Pre-existing posting before audit migration',
     });
     await new AuditIntegrity1797548600000().up(runner);
+    await new WalletMoneySafety1797548900000().up(runner);
   } finally {
     await runner.release();
   }
@@ -199,6 +200,12 @@ it('records every type of financial posting with exact references, amounts and a
     amountMinor: 10000n,
     reference: credit,
     reason: 'System credit',
+  });
+  const quote = await wallets.issueFeeQuote({
+    customerId: customer.account.id,
+    amountMinor: 35000n,
+    ruleKey: 'electricity',
+    billerCode: 'ELECTROCO',
   });
   for (const paymentReference of [released, captured]) {
     expect(
@@ -504,7 +511,11 @@ it('enforces SELECT/INSERT-only history privileges and prevents assuming the mig
     [owner.name],
   );
   expect(identity).toEqual({ name: appUser, member: false, create: false });
-  for (const table of ['ledger_entries', 'audit_records']) {
+  for (const table of [
+    'ledger_entries',
+    'audit_records',
+    'wallet_fee_quotes',
+  ]) {
     const [privileges] = await db.query<
       {
         read: boolean;
@@ -574,6 +585,12 @@ it('rolls back monetary and support writes when audit append fails, including a 
     }),
   ).rejects.toThrow('Audit unavailable');
   const paymentReference = randomUUID();
+  const quote = await wallets.issueFeeQuote({
+    customerId: customer.account.id,
+    amountMinor: 35000n,
+    ruleKey: 'electricity',
+    billerCode: 'ELECTROCO',
+  });
   await db.transaction(async (tx) => {
     await expect(
       failingWallets.hold(

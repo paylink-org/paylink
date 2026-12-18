@@ -201,6 +201,39 @@ describe('FeeCalculator', () => {
     );
   });
 
+  it('caps tiered fees and returns zero for a zero amount in every fee strategy', async () => {
+    const tiered = await calculator().calculateFee({
+      ruleKey: 'internet',
+      billerCode: 'NETCO',
+      amountMinor: 50n,
+      pricedAt: january,
+    });
+    assert.equal(tiered.feeMinor, 50n);
+    for (const [ruleKey, billerCode] of [
+      ['electricity', 'ELECTROCO'],
+      ['water', 'AQUACO'],
+      ['mobile-top-up', 'TOPUPNET'],
+      ['internet', 'NETCO'],
+    ]) {
+      assert.deepEqual(
+        await calculator().calculateFee({
+          ruleKey,
+          billerCode,
+          amountMinor: 0n,
+          pricedAt: january,
+        }),
+        { amountMinor: 0n, feeMinor: 0n, totalMinor: 0n },
+      );
+    }
+    assert.throws(() =>
+      loadFeeConfiguration({ FEE_INTERNET_THRESHOLD_MINOR: '-1' }),
+    );
+    assert.throws(() => loadFeeConfiguration({ FEE_INTERNET_LOW_MINOR: '-1' }));
+    assert.throws(() =>
+      loadFeeConfiguration({ FEE_INTERNET_HIGH_MINOR: '-1' }),
+    );
+  });
+
   it('rejects negative amounts', async () => {
     await assert.rejects(
       calculator().calculateFee({
