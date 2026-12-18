@@ -42,16 +42,6 @@ const escapeXml = (value: string): string =>
 const envelope = (body: string): string =>
   `<?xml version="1.0" encoding="UTF-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>${body}</soap:Body></soap:Envelope>`;
 
-const REFUSAL_MESSAGES: Record<string, string> = {
-  'AQ-101': 'Subscriber account was not found',
-  'AQ-204': 'Payment amount is greater than the outstanding bill',
-  'AQ-500': 'Payment could not be processed by the water company',
-};
-
-/** Customer-facing explanation for an AquaCo refusal code. */
-export const describeAquaCoRefusal = (code: string): string =>
-  REFUSAL_MESSAGES[code] ?? `AquaCo refused the payment (${code})`;
-
 export class AquaCoAdapter implements BillerGateway {
   readonly billerCode = 'AQUACO';
 
