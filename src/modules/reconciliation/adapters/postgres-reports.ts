@@ -59,7 +59,7 @@ export class PostgresReports implements ReportStore {
       return report;
     });
     for (const event of pendingEvents)
-      void this.events?.publishAfterCommit(event);
+      void this.events?.publishAfterCommit(event).catch(() => undefined);
     return report;
   }
 }
