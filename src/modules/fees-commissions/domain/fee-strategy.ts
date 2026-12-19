@@ -90,12 +90,9 @@ export function feeStrategyFor(rule: FeeRule): FeeStrategy {
   }
 }
 
-/** A fee must never exceed the bill amount itself. */
-export function capFeeAtAmountMinor(
-  feeMinor: bigint,
-  amountMinor: bigint,
-): bigint {
-  requireNonNegative(feeMinor, 'Fee');
+/** Total charged for a bill: amount + fee, both non-negative minor units. */
+export function quoteTotalMinor(amountMinor: bigint, feeMinor: bigint): bigint {
   requireNonNegative(amountMinor, 'Bill amount');
-  return feeMinor > amountMinor ? amountMinor : feeMinor;
+  requireNonNegative(feeMinor, 'Fee');
+  return amountMinor + feeMinor;
 }

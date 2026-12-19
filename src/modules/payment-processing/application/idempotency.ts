@@ -44,35 +44,11 @@ export class IdempotencyTimeoutError extends Error {
   }
 }
 
-export class IdempotencyKeyError extends Error {
-  readonly statusCode = 400;
-  constructor(message: string) {
-    super(message);
-    this.name = 'IdempotencyKeyError';
-  }
-}
-
-export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
-
-/** Validate an Idempotency-Key header value; returns the trimmed key. */
-export function validateIdempotencyKey(
-  key: string | null | undefined,
-): string {
-  const trimmed = key?.trim() ?? '';
-  if (!trimmed) {
-    throw new IdempotencyKeyError('An Idempotency-Key header is required');
-  }
-  if (trimmed.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
-    throw new IdempotencyKeyError(
-      `Idempotency-Key must be at most ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`,
-    );
-  }
-  if ([...trimmed].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)) {
-    throw new IdempotencyKeyError(
-      'Idempotency-Key must not contain whitespace or control characters',
-    );
-  }
-  return trimmed;
+export function isIdempotencyRecordExpired(
+  expiresAt: Date,
+  now: Date = new Date(),
+): boolean {
+  return expiresAt.getTime() <= now.getTime();
 }
 
 export type IdempotencyStatus = 'in_progress' | 'completed' | 'failed';
@@ -271,7 +247,7 @@ export class IdempotencyService {
         continue;
       }
 
-      const expired = existing.expiresAt.getTime() <= Date.now();
+      const expired = isIdempotencyRecordExpired(existing.expiresAt);
       if (!expired && existing.payloadHash !== payloadHash) {
         throw new IdempotencyConflictError(customerId, key);
       }
