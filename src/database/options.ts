@@ -19,6 +19,7 @@ export function databaseOptions(
     migrationsRun: false,
     entities: [],
     migrations: [join(import.meta.dirname, 'migrations', '*.js')],
-    extra: { connectionTimeoutMillis: 10000, max: 20 },
+    // ~30 payments are in flight at 100/s (NFR-02); 10 (the pg default) queues them past the 2 s connect timeout.
+    extra: { connectionTimeoutMillis: 2000, max: 30 },
   };
 }

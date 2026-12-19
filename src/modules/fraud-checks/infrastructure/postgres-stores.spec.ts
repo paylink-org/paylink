@@ -19,12 +19,12 @@ function fakeDb(countInWindow: string, rows: unknown[] = []) {
     return Promise.resolve([]);
   });
   const query = vi.fn((...args: unknown[]) => { void args; return Promise.resolve(rows); });
-  const db = {
-    query,
-    transaction: (fn: (tx: { query: typeof txQuery }) => unknown) =>
+  const transaction = vi.fn(
+    (fn: (tx: { query: typeof txQuery }) => unknown) =>
       fn({ query: txQuery }),
-  } as unknown as DataSource;
-  return { db, query, txQuery, calls };
+  );
+  const db = { query, transaction } as unknown as DataSource;
+  return { db, query, txQuery, calls, transaction };
 }
 
 describe('PostgresVelocityUsageStore', () => {
@@ -54,6 +54,25 @@ describe('PostgresVelocityUsageStore', () => {
     expect(calls.some((sql) => sql.includes('INSERT'))).toBe(false);
   });
 
+  it('with a caller tx, reserves on its manager: no own transaction/connection (NFR-02)', async () => {
+    const { db, query, txQuery, calls, transaction } = fakeDb('2');
+    const manager = { query: txQuery };
+    const store = new PostgresVelocityUsageStore(db);
+    const id = await store.tryReserve('c1', T0, SINCE, 5, { manager });
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(calls[0]).toContain('pg_advisory_xact_lock');
+    expect(calls[2]).toContain('INSERT INTO fraud_velocity_reservations');
+    // The whole point: no second pool connection is opened.
+    expect(transaction).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+
+    await store.confirm('c1', id!, { manager });
+    await store.release('c1', id!, { manager });
+    expect(calls[3]).toContain('SET confirmed = true');
+    expect(calls[4]).toContain('DELETE FROM fraud_velocity_reservations');
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('release deletes only unconfirmed reservations', async () => {
     const { db, query } = fakeDb('0');
     await new PostgresVelocityUsageStore(db).release('c1', 'r1');
@@ -73,6 +92,16 @@ describe('PostgresVelocityUsageStore', () => {
 });
 
 describe('PostgresAccountBlockStore', () => {
+  it('with a caller tx, block reads/writes run on its manager (NFR-02)', async () => {
+    const { db, query, txQuery, calls } = fakeDb('0');
+    const blocks = new PostgresAccountBlockStore(db);
+    await blocks.block('c1', T0, { manager: { query: txQuery } });
+    await blocks.blockedUntil('c1', T0, { manager: { query: txQuery } });
+    expect(calls[0]).toContain('INSERT INTO fraud_account_blocks');
+    expect(calls[1]).toContain('FROM fraud_account_blocks');
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('block upserts keeping the later expiry', async () => {
     const { db, query } = fakeDb('0');
     await new PostgresAccountBlockStore(db).block('c1', T0);

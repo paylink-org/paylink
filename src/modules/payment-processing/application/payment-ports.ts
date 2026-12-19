@@ -74,16 +74,7 @@ export interface WalletPort {
   /** Atomically check available >= total and move available -> held. */
   hold(
     tx: TxContext,
-    cmd: {
-      paymentReference: string;
-      customerId: string;
-      totalMinor: bigint;
-      amountMinor?: bigint;
-      feeMinor?: bigint;
-      billerCode?: string;
-      service?: string;
-      agentId?: string;
-    },
+    cmd: { paymentReference: string; customerId: string; totalMinor: bigint; amountMinor?: bigint; feeMinor?: bigint; billerCode?: string; service?: string; agentId?: string },
   ): Promise<void>;
   /** Hold -> final charge: amount to biller payable, fee to fee income. */
   captureHold(
@@ -93,21 +84,13 @@ export interface WalletPort {
       customerId: string;
       amountMinor: bigint;
       feeMinor: bigint;
+      actorId?: string;
     },
   ): Promise<void>;
   /** Hold -> available again. */
   releaseHold(
     tx: TxContext,
-    cmd: {
-      paymentReference: string;
-      customerId: string;
-      totalMinor: bigint;
-      amountMinor?: bigint;
-      feeMinor?: bigint;
-      billerCode?: string;
-      service?: string;
-      agentId?: string;
-    },
+    cmd: { paymentReference: string; customerId: string; totalMinor: bigint; amountMinor?: bigint; feeMinor?: bigint; billerCode?: string; service?: string; agentId?: string; actorId?: string },
   ): Promise<void>;
   /**
    * Agent commission (configured % of fee) to the agent wallet, with a
@@ -116,7 +99,7 @@ export interface WalletPort {
    */
   creditCommission(
     tx: TxContext,
-    cmd: { paymentReference: string; agentId: string; commissionMinor: bigint },
+    cmd: { paymentReference: string; agentId: string; commissionMinor: bigint; actorId?: string },
   ): Promise<void>;
   balances(
     customerId: string,
@@ -130,16 +113,23 @@ export interface FraudCheckPort {
    * Orchestration supplies today's committed total (Completed / FundsHeld /
    * SentToBiller / Unknown, Africa/Cairo day) and recent attempt count.
    * Rejection is a normal payment outcome, hence a reason, not a throw.
+   * Runs inside the caller's payment transaction (tx): DB-backed checks
+   * (velocity reservation, account block) must use that connection, not
+   * open a second pool connection per payment (NFR-02), and their writes
+   * commit/roll back with the payment.
    */
-  check(cmd: {
-    customerId: string;
-    verificationLevel: 'Basic' | 'Verified';
-    billerCode: string;
-    amountMinor: bigint;
-    dailyCommittedMinor: bigint;
-    attemptsLastMinute: number;
-    now: Date;
-  }): Promise<{ allowed: true } | { allowed: false; reason: string }>;
+  check(
+    tx: TxContext,
+    cmd: {
+      customerId: string;
+      verificationLevel: 'Basic' | 'Verified';
+      billerCode: string;
+      amountMinor: bigint;
+      dailyCommittedMinor: bigint;
+      attemptsLastMinute: number;
+      now: Date;
+    },
+  ): Promise<{ allowed: true } | { allowed: false; reason: string }>;
 }
 
 export interface FeeQuotePort {
@@ -192,7 +182,8 @@ export interface AccountRecord {
 }
 
 export interface CustomerDirectoryPort {
-  getCustomer(customerId: string): Promise<AccountRecord | null>;
+  /** Pass `tx` when already inside a transaction, so no second pool connection is taken. */
+  getCustomer(customerId: string, tx?: TxContext): Promise<AccountRecord | null>;
   /**
    * Block/unblock an account (FR-21 / US-28), inside the caller's
    * transaction so the block and its audit record commit together.
@@ -263,7 +254,8 @@ export interface PaymentStore {
     tx: TxContext,
     reference: string,
   ): Promise<PaymentRecord | null>;
-  getByReference(reference: string): Promise<PaymentRecord | null>;
+  /** Pass `tx` when already inside a transaction, so no second pool connection is taken. */
+  getByReference(reference: string, tx?: TxContext): Promise<PaymentRecord | null>;
   /**
    * Most recent payment for this customer + biller + biller reference in
    * an active state (FundsHeld/SentToBiller/Unknown), or null. Guards
@@ -274,6 +266,7 @@ export interface PaymentStore {
     customerId: string,
     billerCode: string,
     billerReference: string,
+    /** Pass when already inside a transaction: reuse its connection. */
     tx?: TxContext,
   ): Promise<PaymentRecord | null>;
   /**
@@ -286,7 +279,12 @@ export interface PaymentStore {
     customerId: string,
     dayStart: Date,
     dayEnd: Date,
+    tx?: TxContext,
   ): Promise<bigint>;
+  /** Durable notification outbox, written in the settle transaction. */
+  enqueueOutbox?(tx: TxContext, event: unknown): Promise<void>;
+  pendingOutbox?(limit: number): Promise<{ eventId: string; payload: unknown }[]>;
+  markOutboxPublished?(eventId: string): Promise<void>;
   attemptsSince(customerId: string, since: Date): Promise<number>;
   /** Unknown payments whose next re-query is due at `now`. */
   dueUnknown(now: Date, limit: number): Promise<PaymentRecord[]>;

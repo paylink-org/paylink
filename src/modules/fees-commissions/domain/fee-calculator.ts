@@ -9,6 +9,7 @@ import {
   feeStrategyFor,
   percentageOf,
   PromotionFee,
+  quoteTotalMinor,
   requireNonNegative,
 } from './fee-strategy.js';
 
@@ -66,7 +67,7 @@ export class FeeCalculator {
     return {
       amountMinor: request.amountMinor,
       feeMinor,
-      totalMinor: request.amountMinor + feeMinor,
+      totalMinor: quoteTotalMinor(request.amountMinor, feeMinor),
     };
   }
 

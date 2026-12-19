@@ -2,6 +2,7 @@ import {
   IdempotencyConflictError,
   IdempotencyService,
   hashPayload,
+  isIdempotencyRecordExpired,
   type IdempotencyClaim,
   type IdempotencyRecord,
   type IdempotencyStore,
@@ -328,5 +329,14 @@ describe('hashPayload', () => {
     circular.self = circular;
     expect(() => hashPayload(circular)).toThrow('circular');
     expect(() => hashPayload({ callback: () => 1 })).toThrow('function');
+  });
+});
+
+describe('idempotency: isIdempotencyRecordExpired', () => {
+  const expiresAt = new Date('2026-12-19T12:00:00.000Z');
+  it('is expired at and after expiry, not before', () => {
+    expect(isIdempotencyRecordExpired(expiresAt, new Date('2026-12-19T11:59:59.000Z'))).toBe(false);
+    expect(isIdempotencyRecordExpired(expiresAt, expiresAt)).toBe(true);
+    expect(isIdempotencyRecordExpired(expiresAt, new Date('2026-12-19T12:00:01.000Z'))).toBe(true);
   });
 });

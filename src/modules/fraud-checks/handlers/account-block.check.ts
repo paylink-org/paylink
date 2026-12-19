@@ -13,6 +13,7 @@ export class AccountBlockCheck implements FraudCheck {
     const until = await this.blocks.blockedUntil(
       context.customerId,
       context.now,
+      context.tx,
     );
     if (!until) return APPROVED;
     return {

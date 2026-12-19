@@ -89,3 +89,10 @@ export function feeStrategyFor(rule: FeeRule): FeeStrategy {
       );
   }
 }
+
+/** Total charged for a bill: amount + fee, both non-negative minor units. */
+export function quoteTotalMinor(amountMinor: bigint, feeMinor: bigint): bigint {
+  requireNonNegative(amountMinor, 'Bill amount');
+  requireNonNegative(feeMinor, 'Fee');
+  return amountMinor + feeMinor;
+}

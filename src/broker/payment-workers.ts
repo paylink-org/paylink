@@ -1,7 +1,7 @@
 import { Inject } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { type Job, UnrecoverableError } from 'bullmq';
-import { SimulatedSettlementPayments } from '../modules/payment-processing/simulated-settlement-payments.js';
+import { RealSettlementPayments } from '../modules/reconciliation/adapters/real-settlement-payments.js';
 import { Notifications } from '../modules/notifications/application/notifications.js';
 import {
   decodeOutcome,
@@ -27,8 +27,8 @@ export class NotificationWorker extends WorkerHost {
 @Processor(reconciliationQueue)
 export class ReconciliationWorker extends WorkerHost {
   constructor(
-    @Inject(SimulatedSettlementPayments)
-    private readonly payments: SimulatedSettlementPayments,
+    @Inject(RealSettlementPayments)
+    private readonly payments: RealSettlementPayments,
   ) {
     super();
   }

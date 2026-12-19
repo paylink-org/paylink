@@ -126,13 +126,17 @@ export class PostgresPaymentStore implements PaymentStore {
     return row ? this.withHistory(manager, row) : null;
   }
 
-  async getByReference(reference: string): Promise<PaymentRecord | null> {
-    const rows = await this.db.query<PaymentRow[]>(
+  async getByReference(
+    reference: string,
+    tx?: TxContext,
+  ): Promise<PaymentRecord | null> {
+    const manager = tx ? this.manager(tx) : this.db.manager;
+    const rows = await manager.query<PaymentRow[]>(
       `SELECT ${PAYMENT_COLUMNS} FROM payments WHERE reference = $1`,
       [reference],
     );
     const row = rows[0];
-    return row ? this.withHistory(this.db.manager, row) : null;
+    return row ? this.withHistory(manager, row) : null;
   }
 
   async findActiveByBill(
@@ -141,10 +145,10 @@ export class PostgresPaymentStore implements PaymentStore {
     billerReference: string,
     tx?: TxContext,
   ): Promise<PaymentRecord | null> {
-    // Inside a transaction, reuse its connection: a second pool checkout
-    // while holding one deadlocks the pool under load.
-    const manager = tx ? this.manager(tx) : this.db.manager;
-    const rows = await manager.query<PaymentRow[]>(
+    // Inside the payment tx reuse its connection (NFR-02); the history
+    // read below must use the same runner for the same reason.
+    const runner = tx ? this.manager(tx) : this.db;
+    const rows = await runner.query<PaymentRow[]>(
       `
     SELECT ${PAYMENT_COLUMNS} FROM payments
     WHERE customer_id = $1 AND biller_code = $2 AND biller_reference = $3
@@ -153,7 +157,9 @@ export class PostgresPaymentStore implements PaymentStore {
       [customerId, billerCode, billerReference],
     );
     const row = rows[0];
-    return row ? this.withHistory(manager, row) : null;
+    return row
+      ? this.withHistory(tx ? this.manager(tx) : this.db.manager, row)
+      : null;
   }
 
   async saveLifecycle(tx: TxContext, payment: PaymentRecord): Promise<void> {
@@ -246,8 +252,18 @@ export class PostgresPaymentStore implements PaymentStore {
     customerId: string,
     dayStart: Date,
     dayEnd: Date,
+    tx?: TxContext,
   ): Promise<bigint> {
-    const rows = await this.db.query<{ total: string | null }[]>(
+    const runner = tx ? this.manager(tx) : this.db;
+    if (tx) {
+      // Serialize same-customer payments until T1 commits so the daily
+      // total re-read below cannot race a concurrent hold (US-24/25).
+      await runner.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+        [`paylink-daily:${customerId}`],
+      );
+    }
+    const rows = await runner.query<{ total: string | null }[]>(
       `
     SELECT COALESCE(sum(total_minor), 0)::text AS total FROM payments
     WHERE customer_id = $1 AND created_at >= $2 AND created_at < $3
@@ -257,6 +273,26 @@ export class PostgresPaymentStore implements PaymentStore {
     return BigInt(rows[0]?.total ?? '0');
   }
 
+  async enqueueOutbox(tx: TxContext, event: unknown): Promise<void> {
+    const e = event as { eventId: string; paymentReference: string };
+    await this.manager(tx).query(
+      `INSERT INTO payment_outbox (event_id, payment_reference, payload)
+       VALUES ($1,$2,$3::jsonb) ON CONFLICT (event_id) DO NOTHING`,
+      [e.eventId, e.paymentReference, JSON.stringify(event, (_k, v) =>
+        typeof v === 'bigint' ? v.toString() : v)],
+    );
+  }
+  async pendingOutbox(limit: number) {
+    const rows = await this.db.query<{ event_id: string; payload: any }[]>(
+      `SELECT event_id, payload FROM payment_outbox
+       WHERE published_at IS NULL ORDER BY created_at LIMIT $1`, [limit]);
+    return rows.map((r) => ({ eventId: r.event_id, payload: r.payload }));
+  }
+  async markOutboxPublished(eventId: string): Promise<void> {
+    await this.db.query(
+      `UPDATE payment_outbox SET published_at=now(), attempts=attempts+1 WHERE event_id=$1`,
+      [eventId]);
+  }
   async attemptsSince(customerId: string, since: Date): Promise<number> {
     const rows = await this.db.query<{ attempts: string }[]>(
       `

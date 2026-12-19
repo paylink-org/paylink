@@ -64,6 +64,8 @@ export interface WalletFeeQuote extends FeeQuote {
 
 export interface WalletFeeQuoteRequest extends FeeRequest {
   customerId: string;
+  /** Inquiry-quoted fee to honor instead of re-pricing (US-31 AC4). */
+  honoredFeeMinor?: bigint;
 }
 
 export interface HoldRecord extends FeeQuote {

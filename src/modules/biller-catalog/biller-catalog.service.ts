@@ -68,6 +68,21 @@ export class BillerCatalogService {
     return this.setStatus(actor, id, 'active', 'BILLER_ENABLED', reason);
   }
 
+  /** Any-status lookup for the payment flow (FR-6): a disabled biller
+   * must be found as disabled, not treated as unknown/absent. */
+  async findByCode(code: string): Promise<Biller | null> {
+    const wanted = code.trim().toLowerCase();
+    return (
+      (await this.billers.findAll()).find(
+        (b) => b.code.toLowerCase() === wanted,
+      ) ?? null
+    );
+  }
+
+  async isEmpty(): Promise<boolean> {
+    return (await this.billers.findAll()).length === 0;
+  }
+
   async listActive(): Promise<Biller[]> {
     return (await this.billers.findAll()).filter((b) => b.status === 'active');
   }

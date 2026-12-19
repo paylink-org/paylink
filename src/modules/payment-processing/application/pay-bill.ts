@@ -16,7 +16,6 @@ import {
 } from '../domain/payment-record.js';
 import { PaymentState } from '../domain/payment-state.js';
 import { nextUnknownRequeryAt } from '../domain/unknown-requery.js';
-import { cairoCalendarDay } from '../../../common/cairo-date.js';
 import type { PaymentEvents, PaymentOutcome } from '../payment-events.js';
 import type { IdempotencyService } from './idempotency.js';
 import {
@@ -71,6 +70,8 @@ export interface InquiryCommand {
   /** Decimal string; required only when the biller has no live inquiry. */
   amount?: string;
   customerInput?: Record<string, string>;
+  /** Fee quoted at inquiry (decimal EGP); honored at payment (US-31 AC4). */
+  quotedFee?: string;
 }
 
 export interface PayCommand extends InquiryCommand {
@@ -95,6 +96,14 @@ interface Priced {
   commissionMinor: bigint;
   totalMinor: bigint;
 }
+
+const cairoBusinessDate = (at: Date): string =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at);
 
 export class PayBillService {
   private readonly logger = new Logger(PayBillService.name);
@@ -141,6 +150,7 @@ export class PayBillService {
       amount: cmd.amount ?? null,
       customerInput: cmd.customerInput ?? {},
       agentId: cmd.agentId ?? null,
+      quotedFee: cmd.quotedFee ?? null,
     };
     return this.deps.idempotency.execute(
       cmd.customerId,
@@ -203,6 +213,28 @@ export class PayBillService {
     reference: string,
     result: BillerPaymentResult,
     cause: string,
+    options: Parameters<PayBillService['settleOutcomeInTransaction']>[4] = {},
+  ): Promise<SettleResult> {
+    const { settled, event } = await this.deps.store.transaction((tx) =>
+      this.settleOutcomeInTransaction(tx, reference, result, cause, options),
+    );
+    if (event)
+      void this.deps.events.publishAfterCommit(event)
+        .then(() => this.deps.store.markOutboxPublished?.(event.eventId))
+        .catch((e) => this.logger.error(`Outcome publish failed for ${event.paymentReference}; outbox relay will retry`, e instanceof Error ? e.stack : String(e)));
+    return settled;
+  }
+
+  /**
+   * Same settle path inside a caller-owned transaction (reconciliation:
+   * payment state + wallet capture/release + settlement report commit or
+   * roll back together). Caller publishes the returned event after commit.
+   */
+  async settleOutcomeInTransaction(
+    tx: TxContext,
+    reference: string,
+    result: BillerPaymentResult,
+    cause: string,
     options: {
       countAsRequeryAttempt?: boolean;
       at?: Date;
@@ -214,9 +246,11 @@ export class PayBillService {
        */
       binding?: { billerReference?: string; amountMinor?: bigint };
     } = {},
-  ): Promise<SettleResult> {
+  ): Promise<{ settled: SettleResult; event: PaymentOutcome | null }> {
     const at = options.at ?? this.now();
-    const existing = await this.deps.store.getByReference(reference);
+    // Reads use the caller's transaction: a second pool connection here
+    // deadlocks the pool under concurrent payments (NFR-02).
+    const existing = await this.deps.store.getByReference(reference, tx);
     if (!existing) {
       // US-23 AC4: callback for an unknown reference is rejected + logged.
       this.logger.warn(
@@ -225,12 +259,13 @@ export class PayBillService {
       );
       throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
     }
-    const customer = await this.deps.customers
-      .getCustomer(existing.customerId)
-      .catch(() => null);
+    const customer = await this.deps.customers.getCustomer(existing.customerId, tx);
+    if (!customer) {
+      throw new PayBillError('Customer not found for notification', 404, 'CUSTOMER_NOT_FOUND');
+    }
     let event: PaymentOutcome | null = null;
 
-    const settled = await this.deps.store.transaction(async (tx) => {
+    const settled = await (async (tx: TxContext) => {
       const payment = await this.deps.store.lockByReference(tx, reference);
       if (!payment) {
         throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
@@ -367,6 +402,7 @@ export class PayBillService {
             customerId: payment.customerId,
             amountMinor: payment.amountMinor,
             feeMinor: payment.feeMinor,
+            actorId: payment.agentId ?? payment.customerId,
           });
           if (payment.agentId && payment.commissionMinor > 0n) {
             // Ledger entry is the wallet port's contract; idempotent
@@ -376,9 +412,10 @@ export class PayBillService {
               paymentReference: payment.reference,
               agentId: payment.agentId,
               commissionMinor: payment.commissionMinor,
+              actorId: payment.agentId,
             });
             await this.deps.audit.record(tx, {
-              actor: 'payment-orchestration',
+              actor: payment.agentId ?? payment.customerId,
               action: 'agent.commission_credited',
               paymentReference: payment.reference,
               amountMinor: payment.commissionMinor,
@@ -387,7 +424,7 @@ export class PayBillService {
             });
           }
           await this.deps.audit.record(tx, {
-            actor: 'payment-orchestration',
+            actor: payment.agentId ?? payment.customerId,
             action: 'payment.completed',
             paymentReference: payment.reference,
             amountMinor: payment.totalMinor,
@@ -395,17 +432,14 @@ export class PayBillService {
             at,
           });
           await save();
-          if (customer) {
-            event = {
+          { event = {
               eventId: randomUUID(),
               paymentReference: payment.reference,
               phone: customer.phone,
               pushTarget: customer.pushTarget,
               email: customer.email,
               state: PaymentState.Completed,
-              biller: payment.billerCode,
-              businessDate: payment.createdAt.toISOString().slice(0, 10),
-              providerReference: payment.billerReference,
+              biller: payment.billerCode,            businessDate: cairoBusinessDate(payment.createdAt),            providerReference: payment.billerReference,
               amountMinor: payment.amountMinor,
               feeMinor: payment.feeMinor,
             };
@@ -444,10 +478,11 @@ export class PayBillService {
             paymentReference: payment.reference,
             customerId: payment.customerId,
             totalMinor: payment.totalMinor,
+            actorId: payment.agentId ?? payment.customerId,
           });
           lifecycle.transition(PaymentState.Refunded, 'hold released', at);
           await this.deps.audit.record(tx, {
-            actor: 'payment-orchestration',
+            actor: payment.agentId ?? payment.customerId,
             action: 'payment.refunded',
             paymentReference: payment.reference,
             amountMinor: payment.totalMinor,
@@ -455,18 +490,13 @@ export class PayBillService {
             at,
           });
           await save();
-          if (customer) {
-            event = {
+          { event = {
               eventId: randomUUID(),
               paymentReference: payment.reference,
               phone: customer.phone,
               pushTarget: customer.pushTarget,
               email: customer.email,
-              biller: payment.billerCode,
-              businessDate: payment.createdAt.toISOString().slice(0, 10),
-              providerReference: payment.billerReference,
-              amountMinor: payment.amountMinor,
-              state: PaymentState.Failed,
+              biller: payment.billerCode, businessDate: cairoBusinessDate(payment.createdAt), providerReference: payment.billerReference, amountMinor: payment.amountMinor, state: PaymentState.Failed,
               reason: result.reason,
             };
           }
@@ -523,16 +553,10 @@ export class PayBillService {
           return outcome(false, true);
         }
       }
-    });
+    })(tx);
 
-    if (event) {
-      void this.deps.events.publishAfterCommit(event).catch(() => {
-        this.logger.error(
-          `Payment ${reference} committed but publication failed. Replay the outcome.`,
-        );
-      });
-    }
-    return settled;
+    if (event) await this.deps.store.enqueueOutbox?.(tx, event);
+    return { settled, event };
   }
 
   /**
@@ -619,13 +643,10 @@ export class PayBillService {
     }
     const reference = this.referenceFactory();
     const { dayStart, dayEnd } = cairoDayBounds(at);
-    const [dailyCommittedMinor, attemptsLastMinute] = await Promise.all([
-      this.deps.store.dailyCommittedMinor(cmd.customerId, dayStart, dayEnd),
-      this.deps.store.attemptsSince(
-        cmd.customerId,
-        new Date(at.getTime() - 60_000),
-      ),
-    ]);
+    const attemptsLastMinute = await this.deps.store.attemptsSince(
+      cmd.customerId,
+      new Date(at.getTime() - 60_000),
+    );
 
     // T1: create + fraud + hold + FundsHeld, atomically. Rejection is a
     // persisted payment outcome, not an exception. The active-bill
@@ -684,7 +705,7 @@ export class PayBillService {
             payment.rejectionReason = reason;
             payment.updatedAt = at;
             await this.deps.audit.record(tx, {
-              actor: 'payment-orchestration',
+              actor: payment.agentId ?? payment.customerId,
               action: 'payment.rejected',
               paymentReference: reference,
               amountMinor: payment.totalMinor,
@@ -710,7 +731,11 @@ export class PayBillService {
               payment: await reject('agent account blocked'),
             };
           }
-          const fraud = await this.deps.fraud.check({
+          // Re-read daily total inside T1 under the per-customer lock.
+          const dailyCommittedMinor = await this.deps.store.dailyCommittedMinor(
+            cmd.customerId, dayStart, dayEnd, tx,
+          );
+          const fraud = await this.deps.fraud.check(tx, {
             customerId: cmd.customerId,
             verificationLevel: customer.verificationLevel,
             billerCode: priced.catalog.code,
@@ -937,12 +962,18 @@ export class PayBillService {
       );
     }
 
-    const quote = await this.deps.fees.quote({
-      billerCode: catalog.code,
-      service: catalog.service,
-      amountMinor,
-      at,
-    });
+    const honored = cmd.quotedFee !== undefined ? decimalToMinor(cmd.quotedFee) : undefined;
+    if (cmd.quotedFee !== undefined && (honored === undefined || honored < 0n || honored > amountMinor)) {
+      throw new PayBillError('quotedFee must be a valid fee not exceeding the amount', 400, 'VALIDATION');
+    }
+    const quote = honored !== undefined
+      ? { feeMinor: honored }
+      : await this.deps.fees.quote({
+          billerCode: catalog.code,
+          service: catalog.service,
+          amountMinor,
+          at,
+        });
     return {
       catalog,
       billerReference,

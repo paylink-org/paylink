@@ -33,7 +33,7 @@ function brokerResult(reference) {
   assert.match(reference, /^[0-9a-f-]{36}$/);
   const query = `SELECT
     (SELECT count(*) FROM notification_deliveries WHERE payment_reference='${reference}' AND status='Delivered'),
-    (SELECT count(*) FROM simulated_settlement_payments WHERE payment_reference='${reference}' AND state='Completed');`;
+    (SELECT count(*) FROM payments WHERE reference='${reference}' AND state='Completed');`;
   return compose([
     'exec',
     '-T',
@@ -47,6 +47,16 @@ function brokerResult(reference) {
 }
 
 async function exerciseWorkers(reference) {
+  compose(
+    [
+      'exec', '-T', 'postgres', 'sh', '-c',
+      'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -v ON_ERROR_STOP=1 -c "$1"',
+      'sh',
+      `INSERT INTO payments(reference,customer_id,biller_code,biller_reference,amount_minor,fee_minor,total_minor,state)
+       VALUES ('${reference}','deployment-smoke','AquaCo','smoke-${reference}',5000,0,5000,'Completed')
+       ON CONFLICT (reference) DO NOTHING;`,
+    ],
+  );
   compose(
     ['exec', '-T', 'api', 'node', 'dist/broker/publish.cli.js'],
     JSON.stringify({
