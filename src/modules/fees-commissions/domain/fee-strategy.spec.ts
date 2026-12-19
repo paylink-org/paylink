@@ -1,18 +1,13 @@
-import { capFeeAtAmountMinor } from './fee-strategy.js';
+import { quoteTotalMinor } from './fee-strategy.js';
 
-describe('capFeeAtAmountMinor', () => {
-  it('caps a fee above the bill amount at the bill amount', () => {
-    expect(capFeeAtAmountMinor(1500n, 1000n)).toBe(1000n);
+describe('fee calculation: quoteTotalMinor', () => {
+  it('adds bill amount and fee', () => {
+    expect(quoteTotalMinor(35_000n, 250n)).toBe(35_250n);
+    expect(quoteTotalMinor(500n, 0n)).toBe(500n);
   });
 
-  it('keeps a fee at or below the bill amount unchanged', () => {
-    expect(capFeeAtAmountMinor(1000n, 1000n)).toBe(1000n);
-    expect(capFeeAtAmountMinor(250n, 1000n)).toBe(250n);
-    expect(capFeeAtAmountMinor(0n, 1000n)).toBe(0n);
-  });
-
-  it('rejects negative fee or amount', () => {
-    expect(() => capFeeAtAmountMinor(-1n, 1000n)).toThrow();
-    expect(() => capFeeAtAmountMinor(100n, -1000n)).toThrow();
+  it('rejects negative amount or fee', () => {
+    expect(() => quoteTotalMinor(-1n, 0n)).toThrow(/non-negative/);
+    expect(() => quoteTotalMinor(100n, -1n)).toThrow(/non-negative/);
   });
 });

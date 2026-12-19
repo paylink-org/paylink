@@ -1,4 +1,4 @@
-import { PaymentLifecycle } from './payment-lifecycle.js';
+import { PaymentLifecycle, isAllowedTransition } from './payment-lifecycle.js';
 import { PaymentState } from './payment-state.js';
 import type { PaymentTransition } from './payment-lifecycle.js';
 
@@ -539,5 +539,14 @@ describe('PaymentLifecycle', () => {
       );
       expect(restored.rejectedAttempts).toHaveLength(1);
     });
+  });
+});
+
+describe('state machine: isAllowedTransition', () => {
+  it('allows only lifecycle transitions', () => {
+    expect(isAllowedTransition(PaymentState.Initiated, PaymentState.FundsHeld)).toBe(true);
+    expect(isAllowedTransition(PaymentState.Unknown, PaymentState.Completed)).toBe(true);
+    expect(isAllowedTransition(PaymentState.Completed, PaymentState.Failed)).toBe(false);
+    expect(isAllowedTransition(PaymentState.Initiated, PaymentState.Completed)).toBe(false);
   });
 });
