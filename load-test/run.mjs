@@ -12,9 +12,12 @@ const RATE = Number(process.env.RATE ?? 100);
 const DURATION = Number(process.env.DURATION ?? 60);
 const CUSTOMERS = Number(process.env.CUSTOMERS ?? 1500);
 const TOPUP_TOKEN = process.env.TOPUP_TOKEN;
-const BILLER_CODE = process.env.BILLER_CODE ?? 'ELECTROCO';
+const BILLER_CODE = process.env.BILLER_CODE ?? 'ElectroCo';
+const CUSTOMER_INPUT = JSON.parse(
+  process.env.CUSTOMER_INPUT ?? '{"meterNumber":"1000001"}',
+);
 const BILLER_REFERENCE = process.env.BILLER_REFERENCE ?? '1000001';
-const AMOUNT = process.env.AMOUNT ?? '10.00';
+const AMOUNT = process.env.AMOUNT; // omit for inquiry billers (amount comes from the biller)
 const OUT_DIR = process.env.OUT_DIR ?? 'load-test/results';
 
 const json = { 'Content-Type': 'application/json' };
@@ -75,6 +78,7 @@ async function main() {
           billerCode: BILLER_CODE,
           billerReference: BILLER_REFERENCE,
           amount: AMOUNT,
+          customerInput: CUSTOMER_INPUT,
         }),
       });
       await res.arrayBuffer();
