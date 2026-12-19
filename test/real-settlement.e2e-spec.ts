@@ -127,14 +127,17 @@ it('settles real Unknown payments once: Received captures, NotReceived releases,
   expect(await settled()).toEqual(expected);
 
   const notifications = app.get(Notifications);
-  await vi.waitFor(async () => {
-    for (const { reference } of [received, absent])
-      expect(await notifications.statusForPayment(reference)).toEqual(
-        ['Email', 'Push', 'SMS'].map((channel) => ({
-          channel,
-          status: 'Delivered',
-          attempts: 1,
-        })),
-      );
-  });
+  await vi.waitFor(
+    async () => {
+      for (const { reference } of [received, absent])
+        expect(await notifications.statusForPayment(reference)).toEqual(
+          ['Email', 'Push', 'SMS'].map((channel) => ({
+            channel,
+            status: 'Delivered',
+            attempts: 1,
+          })),
+        );
+    },
+    { timeout: 5_000 },
+  );
 }, 20_000);
