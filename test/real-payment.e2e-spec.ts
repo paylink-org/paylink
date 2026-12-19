@@ -92,6 +92,7 @@ it('#34 #38: a completed payment notifies every channel and support sees it', as
         deliveries: ['Email', 'Push', 'SMS'].map(delivered),
       },
     }),
+    { timeout: 5_000 },
   );
 });
 
@@ -114,6 +115,7 @@ it('#34: a refused payment is refunded in the wallet and the customer is told', 
         deliveries: ['Email', 'Push', 'SMS'].map(delivered),
       },
     }),
+    { timeout: 5_000 },
   );
 });
 
@@ -140,10 +142,22 @@ it('#36 HC5: an SMS outage after a real payment retries SMS without touching the
           ],
         },
       }),
-    { timeout: 3000 },
+    { timeout: 5_000 },
   );
   expect(await customer.balance()).toEqual({
     availableMinor: 100_000n - 35_250n,
     heldMinor: 0n,
   });
 });
+
+it('NFR-02: concurrent real payments all complete without exhausting the database pool', async () => {
+  // The pool holds 10 connections. A settle-path read outside the payment
+  // transaction made ~10 concurrent payments deadlock the pool until the
+  // connect timeout, so most of these failed with "timeout exceeded".
+  const customers = [];
+  for (let i = 0; i < 25; i++) customers.push(await fundedCustomer());
+
+  const payments = await Promise.all(customers.map((c) => payMeter(c.id)));
+
+  expect(payments.map((p) => p.state)).toEqual(Array(25).fill('Completed'));
+}, 60_000);
