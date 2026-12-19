@@ -22,6 +22,7 @@ export class DailyLimitCheck implements FraudCheck {
     const spent = await this.totals.totalForCairoDay(
       context.customerId,
       context.now,
+      context.tx,
     );
     if (spent + context.billAmountMinor > limit) {
       return {

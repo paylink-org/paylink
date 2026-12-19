@@ -84,12 +84,13 @@ export interface WalletPort {
       customerId: string;
       amountMinor: bigint;
       feeMinor: bigint;
+      actorId?: string;
     },
   ): Promise<void>;
   /** Hold -> available again. */
   releaseHold(
     tx: TxContext,
-    cmd: { paymentReference: string; customerId: string; totalMinor: bigint; amountMinor?: bigint; feeMinor?: bigint; billerCode?: string; service?: string; agentId?: string },
+    cmd: { paymentReference: string; customerId: string; totalMinor: bigint; amountMinor?: bigint; feeMinor?: bigint; billerCode?: string; service?: string; agentId?: string; actorId?: string },
   ): Promise<void>;
   /**
    * Agent commission (configured % of fee) to the agent wallet, with a
@@ -98,7 +99,7 @@ export interface WalletPort {
    */
   creditCommission(
     tx: TxContext,
-    cmd: { paymentReference: string; agentId: string; commissionMinor: bigint },
+    cmd: { paymentReference: string; agentId: string; commissionMinor: bigint; actorId?: string },
   ): Promise<void>;
   balances(
     customerId: string,
@@ -278,7 +279,12 @@ export interface PaymentStore {
     customerId: string,
     dayStart: Date,
     dayEnd: Date,
+    tx?: TxContext,
   ): Promise<bigint>;
+  /** Durable notification outbox, written in the settle transaction. */
+  enqueueOutbox?(tx: TxContext, event: unknown): Promise<void>;
+  pendingOutbox?(limit: number): Promise<{ eventId: string; payload: unknown }[]>;
+  markOutboxPublished?(eventId: string): Promise<void>;
   attemptsSince(customerId: string, since: Date): Promise<number>;
   /** Unknown payments whose next re-query is due at `now`. */
   dueUnknown(now: Date, limit: number): Promise<PaymentRecord[]>;

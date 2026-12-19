@@ -14,17 +14,10 @@ import {
   type PaymentRecord,
   type PaymentResponse,
 } from '../domain/payment-record.js';
-import {
-  isTerminalPaymentState,
-  PaymentState,
-} from '../domain/payment-state.js';
+import { PaymentState } from '../domain/payment-state.js';
 import { nextUnknownRequeryAt } from '../domain/unknown-requery.js';
 import type { PaymentEvents, PaymentOutcome } from '../payment-events.js';
-import {
-  IdempotencyKeyError,
-  validateIdempotencyKey,
-  type IdempotencyService,
-} from './idempotency.js';
+import type { IdempotencyService } from './idempotency.js';
 import {
   ActivePaymentConflictError,
   InsufficientFundsError,
@@ -77,6 +70,8 @@ export interface InquiryCommand {
   /** Decimal string; required only when the biller has no live inquiry. */
   amount?: string;
   customerInput?: Record<string, string>;
+  /** Fee quoted at inquiry (decimal EGP); honored at payment (US-31 AC4). */
+  quotedFee?: string;
 }
 
 export interface PayCommand extends InquiryCommand {
@@ -142,14 +137,12 @@ export class PayBillService {
     if (!cmd.customerId?.trim()) {
       throw new PayBillError('A customer id is required', 400, 'VALIDATION');
     }
-    let idempotencyKey: string;
-    try {
-      idempotencyKey = validateIdempotencyKey(cmd.idempotencyKey);
-    } catch (error) {
-      if (error instanceof IdempotencyKeyError) {
-        throw new PayBillError(error.message, 400, 'IDEMPOTENCY_KEY_REQUIRED');
-      }
-      throw error;
+    if (!cmd.idempotencyKey?.trim()) {
+      throw new PayBillError(
+        'An Idempotency-Key header is required',
+        400,
+        'IDEMPOTENCY_KEY_REQUIRED',
+      );
     }
     const payload = {
       billerCode: cmd.billerCode,
@@ -157,12 +150,13 @@ export class PayBillService {
       amount: cmd.amount ?? null,
       customerInput: cmd.customerInput ?? {},
       agentId: cmd.agentId ?? null,
+      quotedFee: cmd.quotedFee ?? null,
     };
     return this.deps.idempotency.execute(
       cmd.customerId,
-      idempotencyKey,
+      cmd.idempotencyKey,
       payload,
-      () => this.doPay({ ...cmd, idempotencyKey }),
+      () => this.doPay(cmd),
     );
   }
 
@@ -225,7 +219,9 @@ export class PayBillService {
       this.settleOutcomeInTransaction(tx, reference, result, cause, options),
     );
     if (event)
-      void this.deps.events.publishAfterCommit(event).catch(() => undefined);
+      void this.deps.events.publishAfterCommit(event)
+        .then(() => this.deps.store.markOutboxPublished?.(event.eventId))
+        .catch((e) => this.logger.error(`Outcome publish failed for ${event.paymentReference}; outbox relay will retry`, e instanceof Error ? e.stack : String(e)));
     return settled;
   }
 
@@ -263,9 +259,10 @@ export class PayBillService {
       );
       throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
     }
-    const customer = await this.deps.customers
-      .getCustomer(existing.customerId, tx)
-      .catch(() => null);
+    const customer = await this.deps.customers.getCustomer(existing.customerId);
+    if (!customer) {
+      throw new PayBillError('Customer not found for notification', 404, 'CUSTOMER_NOT_FOUND');
+    }
     let event: PaymentOutcome | null = null;
 
     const settled = await (async (tx: TxContext) => {
@@ -339,7 +336,13 @@ export class PayBillService {
       // (paid/unknown/accepted after Failed/Rejected/Refunded, failed/
       // unknown after Completed): exact duplicates are no-ops, anything
       // else is refused + support-flagged with no money movement.
-      if (isTerminalPaymentState(payment.state)) {
+      const terminalStates: readonly PaymentState[] = [
+        PaymentState.Completed,
+        PaymentState.Failed,
+        PaymentState.Refunded,
+        PaymentState.Rejected,
+      ];
+      if (terminalStates.includes(payment.state)) {
         const duplicate =
           (result.status === 'completed' &&
             payment.state === PaymentState.Completed) ||
@@ -399,6 +402,7 @@ export class PayBillService {
             customerId: payment.customerId,
             amountMinor: payment.amountMinor,
             feeMinor: payment.feeMinor,
+            actorId: payment.agentId ?? payment.customerId,
           });
           if (payment.agentId && payment.commissionMinor > 0n) {
             // Ledger entry is the wallet port's contract; idempotent
@@ -408,9 +412,10 @@ export class PayBillService {
               paymentReference: payment.reference,
               agentId: payment.agentId,
               commissionMinor: payment.commissionMinor,
+              actorId: payment.agentId,
             });
             await this.deps.audit.record(tx, {
-              actor: 'payment-orchestration',
+              actor: payment.agentId ?? payment.customerId,
               action: 'agent.commission_credited',
               paymentReference: payment.reference,
               amountMinor: payment.commissionMinor,
@@ -419,7 +424,7 @@ export class PayBillService {
             });
           }
           await this.deps.audit.record(tx, {
-            actor: 'payment-orchestration',
+            actor: payment.agentId ?? payment.customerId,
             action: 'payment.completed',
             paymentReference: payment.reference,
             amountMinor: payment.totalMinor,
@@ -427,8 +432,7 @@ export class PayBillService {
             at,
           });
           await save();
-          if (customer) {
-            event = {
+          { event = {
               eventId: randomUUID(),
               paymentReference: payment.reference,
               phone: customer.phone,
@@ -474,10 +478,11 @@ export class PayBillService {
             paymentReference: payment.reference,
             customerId: payment.customerId,
             totalMinor: payment.totalMinor,
+            actorId: payment.agentId ?? payment.customerId,
           });
           lifecycle.transition(PaymentState.Refunded, 'hold released', at);
           await this.deps.audit.record(tx, {
-            actor: 'payment-orchestration',
+            actor: payment.agentId ?? payment.customerId,
             action: 'payment.refunded',
             paymentReference: payment.reference,
             amountMinor: payment.totalMinor,
@@ -485,8 +490,7 @@ export class PayBillService {
             at,
           });
           await save();
-          if (customer) {
-            event = {
+          { event = {
               eventId: randomUUID(),
               paymentReference: payment.reference,
               phone: customer.phone,
@@ -551,6 +555,7 @@ export class PayBillService {
       }
     })(tx);
 
+    if (event) await this.deps.store.enqueueOutbox?.(tx, event);
     return { settled, event };
   }
 
@@ -638,13 +643,10 @@ export class PayBillService {
     }
     const reference = this.referenceFactory();
     const { dayStart, dayEnd } = cairoDayBounds(at);
-    const [dailyCommittedMinor, attemptsLastMinute] = await Promise.all([
-      this.deps.store.dailyCommittedMinor(cmd.customerId, dayStart, dayEnd),
-      this.deps.store.attemptsSince(
-        cmd.customerId,
-        new Date(at.getTime() - 60_000),
-      ),
-    ]);
+    const attemptsLastMinute = await this.deps.store.attemptsSince(
+      cmd.customerId,
+      new Date(at.getTime() - 60_000),
+    );
 
     // T1: create + fraud + hold + FundsHeld, atomically. Rejection is a
     // persisted payment outcome, not an exception. The active-bill
@@ -703,7 +705,7 @@ export class PayBillService {
             payment.rejectionReason = reason;
             payment.updatedAt = at;
             await this.deps.audit.record(tx, {
-              actor: 'payment-orchestration',
+              actor: payment.agentId ?? payment.customerId,
               action: 'payment.rejected',
               paymentReference: reference,
               amountMinor: payment.totalMinor,
@@ -729,6 +731,10 @@ export class PayBillService {
               payment: await reject('agent account blocked'),
             };
           }
+          // Re-read daily total inside T1 under the per-customer lock.
+          const dailyCommittedMinor = await this.deps.store.dailyCommittedMinor(
+            cmd.customerId, dayStart, dayEnd, tx,
+          );
           const fraud = await this.deps.fraud.check(tx, {
             customerId: cmd.customerId,
             verificationLevel: customer.verificationLevel,
@@ -956,12 +962,18 @@ export class PayBillService {
       );
     }
 
-    const quote = await this.deps.fees.quote({
-      billerCode: catalog.code,
-      service: catalog.service,
-      amountMinor,
-      at,
-    });
+    const honored = cmd.quotedFee !== undefined ? decimalToMinor(cmd.quotedFee) : undefined;
+    if (cmd.quotedFee !== undefined && (honored === undefined || honored < 0n || honored > amountMinor)) {
+      throw new PayBillError('quotedFee must be a valid fee not exceeding the amount', 400, 'VALIDATION');
+    }
+    const quote = honored !== undefined
+      ? { feeMinor: honored }
+      : await this.deps.fees.quote({
+          billerCode: catalog.code,
+          service: catalog.service,
+          amountMinor,
+          at,
+        });
     return {
       catalog,
       billerReference,

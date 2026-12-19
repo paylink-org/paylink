@@ -39,6 +39,7 @@ import {
   type WalletPort,
 } from './application/payment-ports.js';
 import { UnknownRequeryWorker } from './application/unknown-requery-worker.js';
+import { OutboxRelay } from './application/outbox-relay.js';
 import { PaymentEvents } from './payment-events.js';
 import {
   PaymentsController,
@@ -87,6 +88,12 @@ const producer = 'payment-outcomes';
             new PaymentEvents((event) => enqueueOutcome(flow, event)),
         }
       : PaymentEvents,
+    ...(broker ? [{
+      provide: OutboxRelay,
+      inject: [PAYMENT_STORE, PaymentEvents],
+      useFactory: (store: PostgresPaymentStore, events: PaymentEvents) =>
+        new OutboxRelay(store, events),
+    }] : []),
     PostgresIdempotencyStore,
     PostgresPaymentStore,
     { provide: PAYMENT_STORE, useExisting: PostgresPaymentStore },

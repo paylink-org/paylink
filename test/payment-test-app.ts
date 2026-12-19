@@ -12,6 +12,7 @@ import { CompletedPaymentRefunds1797548700000 } from '../src/database/migrations
 import { DailyTotalsIndexes1797548800000 } from '../src/database/migrations/1797548800000-DailyTotalsIndexes.js';
 import { WalletMoneySafety1797548900000 } from '../src/database/migrations/1797548900000-WalletMoneySafety.js';
 import { CatalogFraudPersistence1797549000000 } from '../src/database/migrations/1797549000000-CatalogFraudPersistence.js';
+import { PaymentOutbox1797549200000 } from '../src/database/migrations/1797549200000-PaymentOutbox.js';
 
 /** Schema the production ports need on top of the payment tables. */
 const realPortMigrations = [
@@ -47,6 +48,7 @@ export async function startPaymentTestApp(options?: {
   const settlements = new SettlementReports1797408100000();
   const idempotency = new IdempotencyRecords1797408200000();
   const payments = new Payments1797408300000();
+  const outbox = new PaymentOutbox1797549200000();
 
   await db.query('CREATE SCHEMA ' + schema);
   expect(await db.query('SELECT current_schema()')).toEqual([
@@ -62,6 +64,7 @@ export async function startPaymentTestApp(options?: {
       for (const Migration of realPortMigrations)
         await new Migration().up(runner);
     }
+    await outbox.up(runner);
   } finally {
     await runner.release();
   }
@@ -79,6 +82,7 @@ export async function startPaymentTestApp(options?: {
       }
       const runner = db.createQueryRunner();
       try {
+        await outbox.down(runner);
         await payments.down(runner);
         await idempotency.down(runner);
         await settlements.down(runner);

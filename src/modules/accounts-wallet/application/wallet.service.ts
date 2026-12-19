@@ -373,7 +373,14 @@ export class WalletService {
       if (customer.role !== 'customer') {
         throw new BadRequestException('Fee quotes require a customer account');
       }
-      const quote = await this.fees.calculateFee(pricing, manager);
+      const calculated = await this.fees.calculateFee(pricing, manager);
+      const quote = pricing.honoredFeeMinor !== undefined
+        ? { ...calculated, feeMinor: pricing.honoredFeeMinor,
+            totalMinor: calculated.amountMinor + pricing.honoredFeeMinor }
+        : calculated;
+      if (quote.feeMinor < 0n || quote.feeMinor > quote.amountMinor) {
+        throw new BadRequestException('Honored fee must not exceed the bill amount');
+      }
       return this.store.issueFeeQuote(manager, pricing, quote);
     });
   }

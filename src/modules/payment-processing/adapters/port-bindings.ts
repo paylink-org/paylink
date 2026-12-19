@@ -7,7 +7,8 @@ import { AUDIT_LOG, type AuditLog } from '../../audit/domain/audit-log.js';
 import { BillerCatalogService } from '../../biller-catalog/biller-catalog.service.js';
 import { FeeCalculator } from '../../fees-commissions/domain/fee-calculator.js';
 import { FraudChain } from '../../fraud-checks/domain/fraud-chain.js';
-import { loadFraudConfig } from '../../fraud-checks/fraud-config.js';
+import { RuntimeRulesService } from '../../fees-commissions/runtime-rules.service.js';
+import { RuntimeLimitCheck } from '../../fraud-checks/handlers/runtime-limit.check.js';
 import {
   AUDIT_PORT, BILLER_CATALOG_PORT, CUSTOMER_DIRECTORY_PORT, FEE_QUOTE_PORT,
   FRAUD_CHECK_PORT, InsufficientFundsError, LEDGER_QUERY_PORT,
@@ -29,13 +30,14 @@ export class RealWallet implements WalletPort {
   async hold(tx: TxContext, cmd: Parameters<WalletPort['hold']>[1]): Promise<void> {
     const manager = managerOf(tx);
     const amountMinor = cmd.amountMinor ?? cmd.totalMinor;
+    // Honor the inquiry-quoted fee carried into payment (US-31 AC4):
+    // a runtime fee change between inquiry and payment must not
+    // change or block the quoted payment.
     const quote = await this.wallet.issueFeeQuote({
       customerId: cmd.customerId, billerCode: cmd.billerCode ?? 'UNKNOWN',
       ruleKey: ruleKey(cmd.service ?? 'electricity'), amountMinor,
+      honoredFeeMinor: cmd.feeMinor,
     }, manager);
-    if (cmd.feeMinor !== undefined && quote.feeMinor !== cmd.feeMinor) {
-      throw new Error(`Fee quote drift: priced ${cmd.feeMinor} issued ${quote.feeMinor}`);
-    }
     const result = await this.wallet.hold({
       customerId: cmd.customerId, agentId: cmd.agentId,
       actorId: cmd.agentId ?? cmd.customerId,
@@ -44,11 +46,11 @@ export class RealWallet implements WalletPort {
     if (result.outcome === 'insufficient_funds') throw new InsufficientFundsError(cmd.customerId);
   }
   async captureHold(tx: TxContext, cmd: Parameters<WalletPort['captureHold']>[1]): Promise<void> {
-    await this.wallet.finalize({ paymentReference: cmd.paymentReference, actorId: null,
+    await this.wallet.finalize({ paymentReference: cmd.paymentReference, actorId: cmd.actorId ?? null,
       reason: 'Biller confirmed payment', evidence: 'confirmed_success' }, managerOf(tx));
   }
   async releaseHold(tx: TxContext, cmd: Parameters<WalletPort['releaseHold']>[1]): Promise<void> {
-    await this.wallet.release({ paymentReference: cmd.paymentReference, actorId: null,
+    await this.wallet.release({ paymentReference: cmd.paymentReference, actorId: cmd.actorId ?? null,
       reason: 'Biller confirmed failure', evidence: 'confirmed_failure' }, managerOf(tx));
   }
   async creditCommission(tx: TxContext, cmd: Parameters<WalletPort['creditCommission']>[1]): Promise<void> {
@@ -62,7 +64,7 @@ export class RealWallet implements WalletPort {
     if (existing.length) return;
     const agent = await this.accounts.getAccount(cmd.agentId, manager);
     if (!agent.walletId) throw new Error('Agent has no wallet');
-    await this.wallet.credit({ walletId: agent.walletId, actorId: null,
+    await this.wallet.credit({ walletId: agent.walletId, actorId: cmd.actorId ?? null,
       amountMinor: cmd.commissionMinor, reference: `${cmd.paymentReference}:commission`,
       reason: 'Agent commission' }, manager);
   }
@@ -75,26 +77,31 @@ export class RealWallet implements WalletPort {
 
 @Injectable()
 export class RealFraudCheck implements FraudCheckPort {
-  constructor(private readonly chain: FraudChain) {}
+  constructor(
+    private readonly chain: FraudChain,
+    private readonly rules: RuntimeRulesService,
+  ) {}
   async check(
     tx: Parameters<FraudCheckPort['check']>[0],
     cmd: Parameters<FraudCheckPort['check']>[1],
   ) {
-    const config = loadFraudConfig();
-    const dailyLimit = cmd.verificationLevel === 'Verified'
-      ? config.dailyLimitVerifiedMinor : config.dailyLimitBasicMinor;
-    if (cmd.dailyCommittedMinor + cmd.amountMinor > dailyLimit) {
-      return { allowed: false as const, reason: 'daily limit exceeded' };
-    }
-    const result = await this.chain.evaluate({
-      // Payment tx: velocity/block stores run on its connection (NFR-02)
-      // and commit/roll back with the payment; confirm() below reuses it
-      // via the handle closure, never a second connection.
+    const manager = managerOf(tx);
+    // Runtime rules (admin-updated in DB) govern single + daily limits
+    // (US-31); daily total is the value re-read inside T1 under the
+    // per-customer lock, so concurrent payments cannot both pass.
+    const runtime = new RuntimeLimitCheck(
+      { readLimits: () => this.rules.readLimits(manager) },
+      { totalForCairoDay: async () => cmd.dailyCommittedMinor },
+    );
+    const context = {
       tx,
       customerId: cmd.customerId, billAmountMinor: cmd.amountMinor,
-      verificationLevel: cmd.verificationLevel === 'Verified' ? 'verified' : 'basic',
+      verificationLevel: cmd.verificationLevel === 'Verified' ? 'verified' as const : 'basic' as const,
       now: cmd.now,
-    });
+    };
+    const limited = await runtime.check(context);
+    if (!limited.approved) return { allowed: false as const, reason: limited.reason };
+    const result = await this.chain.evaluate(context);
     if (!result.approved) return { allowed: false as const, reason: result.reason };
     await result.velocity?.confirm();
     return { allowed: true as const };

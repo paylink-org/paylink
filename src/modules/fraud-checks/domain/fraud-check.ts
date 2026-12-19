@@ -72,7 +72,7 @@ export const ACCOUNT_BLOCK_STORE = Symbol('ACCOUNT_BLOCK_STORE');
 
 /** Sum of today's Completed, FundsHeld, SentToBiller and Unknown payments. */
 export interface DailyTotalsReader {
-  totalForCairoDay(customerId: string, now: Date): Promise<bigint>;
+  totalForCairoDay(customerId: string, now: Date, tx?: FraudTxContext): Promise<bigint>;
 }
 
 export interface AttemptLog {
