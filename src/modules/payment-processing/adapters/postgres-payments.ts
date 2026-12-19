@@ -126,13 +126,17 @@ export class PostgresPaymentStore implements PaymentStore {
     return row ? this.withHistory(manager, row) : null;
   }
 
-  async getByReference(reference: string): Promise<PaymentRecord | null> {
-    const rows = await this.db.query<PaymentRow[]>(
+  async getByReference(
+    reference: string,
+    tx?: TxContext,
+  ): Promise<PaymentRecord | null> {
+    const manager = tx ? this.manager(tx) : this.db.manager;
+    const rows = await manager.query<PaymentRow[]>(
       `SELECT ${PAYMENT_COLUMNS} FROM payments WHERE reference = $1`,
       [reference],
     );
     const row = rows[0];
-    return row ? this.withHistory(this.db.manager, row) : null;
+    return row ? this.withHistory(manager, row) : null;
   }
 
   async findActiveByBill(

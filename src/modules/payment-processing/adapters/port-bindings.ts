@@ -149,9 +149,9 @@ export class RealBillerCatalog implements BillerCatalogPort {
 @Injectable()
 export class RealCustomerDirectory implements CustomerDirectoryPort {
   constructor(private readonly accounts: AccountsService) {}
-  async getCustomer(customerId: string): Promise<AccountRecord | null> {
+  async getCustomer(customerId: string, tx?: TxContext): Promise<AccountRecord | null> {
     try {
-      const a = await this.accounts.getAccount(customerId);
+      const a = await this.accounts.getAccount(customerId, tx ? managerOf(tx) : undefined);
       return {
         customerId: a.id, verificationLevel: a.verificationLevel, phone: a.phone,
         pushTarget: a.phone, email: a.email ?? undefined,

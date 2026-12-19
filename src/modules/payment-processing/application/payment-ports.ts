@@ -182,7 +182,8 @@ export interface AccountRecord {
 }
 
 export interface CustomerDirectoryPort {
-  getCustomer(customerId: string): Promise<AccountRecord | null>;
+  /** Pass `tx` when already inside a transaction, so no second pool connection is taken. */
+  getCustomer(customerId: string, tx?: TxContext): Promise<AccountRecord | null>;
   /**
    * Block/unblock an account (FR-21 / US-28), inside the caller's
    * transaction so the block and its audit record commit together.
@@ -253,7 +254,8 @@ export interface PaymentStore {
     tx: TxContext,
     reference: string,
   ): Promise<PaymentRecord | null>;
-  getByReference(reference: string): Promise<PaymentRecord | null>;
+  /** Pass `tx` when already inside a transaction, so no second pool connection is taken. */
+  getByReference(reference: string, tx?: TxContext): Promise<PaymentRecord | null>;
   /**
    * Most recent payment for this customer + biller + biller reference in
    * an active state (FundsHeld/SentToBiller/Unknown), or null. Guards
