@@ -157,15 +157,42 @@ export class PaymentsController {
     @Headers('authorization') authorization?: string,
   ): Promise<void> {
     try {
-      customerId = await this.customerIdentity.resolve({ authorization, customerId });
+      const actor = this.customerIdentity.resolveActor
+        ? await this.customerIdentity.resolveActor({ authorization, customerId })
+        : { id: await this.customerIdentity.resolve({ authorization, customerId }),
+            role: 'customer' as const };
+      const bodyCustomerId =
+        typeof body.customerId === 'string' && body.customerId.trim()
+          ? body.customerId : undefined;
+      const bodyAgentId =
+        typeof body.agentId === 'string' && body.agentId.trim()
+          ? body.agentId : undefined;
+      let agentId: string | undefined;
+      if (actor.role === 'agent') {
+        // US-32: agent pays on behalf of the named customer; agent id
+        // is bound to the authenticated actor, never body-supplied.
+        if (bodyAgentId && bodyAgentId !== actor.id) {
+          throw new PayBillError('agentId must match the authenticated agent', 403, 'AGENT_MISMATCH');
+        }
+        if (!bodyCustomerId) {
+          throw new PayBillError('customerId is required for agent payments', 400, 'CUSTOMER_REQUIRED');
+        }
+        customerId = bodyCustomerId;
+        agentId = actor.id;
+      } else {
+        if (bodyCustomerId && bodyCustomerId !== actor.id) {
+          throw new PayBillError('Customers can only pay for themselves', 403, 'FORBIDDEN');
+        }
+        if (bodyAgentId) {
+          throw new PayBillError('Only an authenticated agent can pay on behalf', 403, 'FORBIDDEN');
+        }
+        customerId = actor.id;
+      }
       const result = await this.payBill.pay({
         ...parseInquiryBody(body),
         customerId,
         idempotencyKey: idempotencyKey ?? '',
-        agentId:
-          typeof body.agentId === 'string' && body.agentId.trim()
-            ? body.agentId
-            : undefined,
+        agentId,
       });
       res.status(statusForPayment(result)).json(result);
     } catch (error) {
@@ -459,6 +486,7 @@ function parseInquiryBody(body: Record<string, unknown>): {
   billerCode: string;
   billerReference: string;
   amount?: string;
+  quotedFee?: string;
   customerInput?: Record<string, string>;
 } {
   if (body === null || typeof body !== 'object') {
@@ -495,6 +523,7 @@ function parseInquiryBody(body: Record<string, unknown>): {
     billerReference:
       typeof body.billerReference === 'string' ? body.billerReference : '',
     amount: typeof body.amount === 'string' ? body.amount : undefined,
+    quotedFee: typeof body.quotedFee === 'string' ? body.quotedFee : undefined,
     customerInput,
   };
 }
