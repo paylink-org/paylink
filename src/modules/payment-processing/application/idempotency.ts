@@ -247,7 +247,7 @@ export class IdempotencyService {
         continue;
       }
 
-      const expired = existing.expiresAt.getTime() <= Date.now();
+      const expired = isIdempotencyRecordExpired(existing.expiresAt);
       if (!expired && existing.payloadHash !== payloadHash) {
         throw new IdempotencyConflictError(customerId, key);
       }
