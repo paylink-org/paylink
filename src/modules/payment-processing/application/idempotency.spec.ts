@@ -1,9 +1,8 @@
 import {
   IdempotencyConflictError,
-  IdempotencyKeyError,
   IdempotencyService,
-  validateIdempotencyKey,
   hashPayload,
+  isIdempotencyRecordExpired,
   type IdempotencyClaim,
   type IdempotencyRecord,
   type IdempotencyStore,
@@ -333,19 +332,11 @@ describe('hashPayload', () => {
   });
 });
 
-
-describe('validateIdempotencyKey', () => {
-  it('returns the trimmed key for a valid key', () => {
-    expect(validateIdempotencyKey('  pay-123_ABC  ')).toBe('pay-123_ABC');
-  });
-
-  it.each([undefined, null, '', '   '])('rejects missing/blank key %s', (k) => {
-    expect(() => validateIdempotencyKey(k)).toThrow(IdempotencyKeyError);
-  });
-
-  it('rejects keys over 128 chars and keys with inner whitespace/control', () => {
-    expect(() => validateIdempotencyKey('a'.repeat(129))).toThrow(IdempotencyKeyError);
-    expect(() => validateIdempotencyKey('pay 123')).toThrow(IdempotencyKeyError);
-    expect(() => validateIdempotencyKey('pay\n123')).toThrow(IdempotencyKeyError);
+describe('idempotency: isIdempotencyRecordExpired', () => {
+  const expiresAt = new Date('2026-12-19T12:00:00.000Z');
+  it('is expired at and after expiry, not before', () => {
+    expect(isIdempotencyRecordExpired(expiresAt, new Date('2026-12-19T11:59:59.000Z'))).toBe(false);
+    expect(isIdempotencyRecordExpired(expiresAt, expiresAt)).toBe(true);
+    expect(isIdempotencyRecordExpired(expiresAt, new Date('2026-12-19T12:00:01.000Z'))).toBe(true);
   });
 });

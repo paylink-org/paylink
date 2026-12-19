@@ -75,6 +75,14 @@ export function validateIdempotencyKey(
   return trimmed;
 }
 
+
+export function isIdempotencyRecordExpired(
+  expiresAt: Date,
+  now: Date = new Date(),
+): boolean {
+  return expiresAt.getTime() <= now.getTime();
+}
+
 export type IdempotencyStatus = 'in_progress' | 'completed' | 'failed';
 
 export interface IdempotencyRecord {
@@ -271,7 +279,7 @@ export class IdempotencyService {
         continue;
       }
 
-      const expired = existing.expiresAt.getTime() <= Date.now();
+      const expired = isIdempotencyRecordExpired(existing.expiresAt);
       if (!expired && existing.payloadHash !== payloadHash) {
         throw new IdempotencyConflictError(customerId, key);
       }
