@@ -106,6 +106,13 @@ const allowedTransitions: Readonly<
   [PaymentState.Refunded]: [],
 };
 
+export function isAllowedTransition(
+  from: PaymentState,
+  to: PaymentState,
+): boolean {
+  return allowedTransitions[from].includes(to);
+}
+
 export class PaymentLifecycle {
   private currentState = PaymentState.Initiated;
   private readonly transitions: PaymentTransition[] = [];
