@@ -259,7 +259,7 @@ export class PayBillService {
       );
       throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
     }
-    const customer = await this.deps.customers.getCustomer(existing.customerId);
+    const customer = await this.deps.customers.getCustomer(existing.customerId, tx);
     if (!customer) {
       throw new PayBillError('Customer not found for notification', 404, 'CUSTOMER_NOT_FOUND');
     }
