@@ -252,7 +252,9 @@ export class PayBillService {
     } = {},
   ): Promise<{ settled: SettleResult; event: PaymentOutcome | null }> {
     const at = options.at ?? this.now();
-    const existing = await this.deps.store.getByReference(reference);
+    // Reads use the caller's transaction: a second pool connection here
+    // deadlocks the pool under concurrent payments (NFR-02).
+    const existing = await this.deps.store.getByReference(reference, tx);
     if (!existing) {
       // US-23 AC4: callback for an unknown reference is rejected + logged.
       this.logger.warn(
@@ -262,7 +264,7 @@ export class PayBillService {
       throw new PayBillError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
     }
     const customer = await this.deps.customers
-      .getCustomer(existing.customerId)
+      .getCustomer(existing.customerId, tx)
       .catch(() => null);
     let event: PaymentOutcome | null = null;
 

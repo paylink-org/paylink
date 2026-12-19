@@ -1,22 +1,24 @@
 # Load test — NFR-02 (100 payments/second for 1 minute)
 
 Script: [`scripts/load-test.js`](../scripts/load-test.js) (k6,
-`constant-arrival-rate`: 100 iterations/s × 60 s = ~6,000 payment requests,
-each with a unique idempotency key and biller reference).
+`constant-arrival-rate`: 100 iterations/s × 60 s = ~6,000 payment requests).
+`setup()` registers and funds 1,500 customers, then each iteration pays
+ElectroCo meter 1000001 as one of them, so every accepted request is a real
+payment and per-customer fraud limits do not mask capacity.
 
 ## Prerequisites
-1. Full stack up with wired ports (PR #45) and mock billers:
-   `docker compose up --build` — health at `http://localhost:3000/health`,
-   Swagger at `/docs`.
-2. A seeded, funded customer (register + top up enough to cover ~6,000 bills
-   plus fees, or use a small-amount service such as TopUpNet). Note the
-   customer UUID.
-3. k6 installed: https://grafana.com/docs/k6/latest/set-up/install-k6/
+1. Full stack up with simulated card top-ups enabled:
+   `ALLOW_SIMULATED_CARD_TOPUP=true docker compose up --build -d --wait`,
+   then check `http://localhost:3000/health`.
+2. k6 installed (https://grafana.com/docs/k6/latest/set-up/install-k6/), or use
+   the `grafana/k6` Docker image as shown below.
 
 ## Run
 ```bash
-CUSTOMER_ID=<uuid> k6 run scripts/load-test.js
-# optional: BASE_URL=http://localhost:3000 BILLER_CODE=ELECTROCO SERVICE_CODE=ELECTRICITY
+k6 run scripts/load-test.js
+# or, without installing k6:
+docker run --rm -v "$PWD/scripts:/s" -e BASE_URL=http://host.docker.internal:3000 grafana/k6 run /s/load-test.js
+# optional: CUSTOMERS=1500
 ```
 
 ## Pass criteria / evidence to record
