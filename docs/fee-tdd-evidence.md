@@ -43,3 +43,15 @@ Use the repository's [test database settings](../README.md#ci-tests-and-releases
 ## Shared task handoff
 
 Haidy's [team TDD evidence draft](https://github.com/paylink-org/paylink/blob/be0eb0d2d1fecc6abae276580fbb20c9b606d078/docs/tdd-evidence.md) records lifecycle and idempotency test results on its own revision. The [first lifecycle commit](https://github.com/paylink-org/paylink/commit/60f1c414bb145a102c58b43fe92155112bd914b7) and [first customer-scoped idempotency commit](https://github.com/paylink-org/paylink/commit/3013259a0fa7c2e0461549687918630addaf3b08) each add tests and implementation together. The exact red, green and refactor evidence for those two areas remains for Haidy to confirm. The fee contribution is ready for the report, and the shared task remains open.
+
+## Commit sequence added on 19 December
+
+[PR #51](https://github.com/paylink-org/paylink/pull/51), written by Haidy and merged on 19 December 2026, adds separate red, green and refactor commits for all three Task #44 features. The fee sequence covers the existing rule that a fee never exceeds the bill amount:
+
+| Stage | Commit | Change |
+| --- | --- | --- |
+| Red | [`54ee91d`](https://github.com/paylink-org/paylink/commit/54ee91d) | `fee-strategy.spec.ts` tests a `capFeeAtAmountMinor` helper that does not exist yet. |
+| Green | [`925ffae`](https://github.com/paylink-org/paylink/commit/925ffae) | `fee-strategy.ts` adds the helper. |
+| Refactor | [`76f6d0b`](https://github.com/paylink-org/paylink/commit/76f6d0b) | `FeeCalculator` replaces its inline cap with the helper. Fee results are unchanged. |
+
+These commits demonstrate the cycle on a small extraction made on 19 December. They are not the history of the original fee implementation, which remains the single commit `a7232f1` described above. The report should present both facts. Sharaf recorded this update on Salma's behalf while she was unavailable. Salma should confirm it.
