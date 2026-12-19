@@ -186,7 +186,7 @@ export class PaymentLifecycle {
           `history[${index}] starts at ${transition.from}, expected ${expectedFrom}`,
         );
       }
-      if (!allowedTransitions[transition.from].includes(transition.to)) {
+      if (!isAllowedTransition(transition.from, transition.to)) {
         throw restoreError(
           `history[${index}] is not an allowed transition: ${transition.from} -> ${transition.to}`,
         );
@@ -233,7 +233,7 @@ export class PaymentLifecycle {
           flag.cause === cause &&
           flag.attemptedAt.getTime() === attemptedAt.getTime(),
       );
-      if (allowedTransitions[from].includes(to) && !flaggedRefusal) {
+      if (isAllowedTransition(from, to) && !flaggedRefusal) {
         throw restoreError(
           `rejectedAttempts[${index}] was an allowed transition: ${from} -> ${to}`,
         );
@@ -262,7 +262,7 @@ export class PaymentLifecycle {
     }
 
     const from = this.currentState;
-    if (allowedTransitions[from].includes(to)) {
+    if (isAllowedTransition(from, to)) {
       const transition = {
         from,
         to,
