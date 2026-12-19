@@ -57,10 +57,10 @@ On 19 December 2026, local verification used main revision 435def2 plus the sett
 HC1 checks request replay. HC2 retains the hold during uncertainty. HC3 verifies release after refusal. HC4 races three requests in each of ten rounds. Each round produces one completion, two rejections and a nonnegative balance with a test wallet. HC5 exhausts SMS retries, including after a real payment. HC6 checks callback replay. HC7 flags a settlement discrepancy. HC8 routes a test-only GasCo adapter.
 
 ### NFR-02 / Throughput
-NFR-02 currently fails. We offered 100 payments per second for 60 seconds to a fresh Compose clone of 435def2, spread across 1,500 funded customers. 14 of 6,000 completed, 4,569 returned HTTP 500 and 1,413 returned 401. That is a 99.77% error rate, with p50 at 4.0 s and p95 at 13.5 s. A single payment takes about 0.3 s. Every 500 is a database connect timeout: the pool has 10 connections and a 2-second limit. PR #53 moved the velocity reservation onto the payment connection, but transactions still wait idle after they start, so another call inside them needs a second connection.
+NFR-02 is not met yet. Before #59, 20 of 2,307 payments completed at 100 per second and 81% returned 5xx: the settle path read the payment and customer on a second pool connection while its transaction held one, so ten concurrent payments deadlocked the pool. After #59, 2,378 of 2,385 completed and 5xx fell to 0.20%, which meets the error target. Throughput stopped near 40 per second with p95 at 9.4 s on Docker Desktop, where every commit waits for the disk. With the database on a RAM disk the same build reached 88 per second.
 
 ### NFR-03 / Isolation
-With ElectroCo unreachable, AquaCo completed one payment and TopUpNet accepted one submission. Zero of the two unaffected submissions failed in the HTTP adapter test. TopUpNet’s final callback and full wallet settlement are outside this measurement.
+NFR-03 passes on main 1c789fb. With the ElectroCo mock unresponsive past the 10 s timeout, AquaCo and TopUpNet each completed 20 of 20 payments, at the same latency as the healthy baseline. ElectroCo requests failed at inquiry, before any hold.
 
 ### NFR-04 / Change scope
 The diff for 86cd8c9 changed only test/hard-case-hc8.e2e-spec.ts. GasCo required zero production edits in that fixture. ElectroCo v1 and v2 pass the same adapter contract by switching configuration. The original adapter commit bundled both versions, so a separate historical v2-only diff is unavailable.
@@ -113,3 +113,22 @@ The original fee work was written test-first, but its stages were not committed 
 | Settlement capture and release | real-settlement e2e, with replay | Pass |
 | Live fee change | Fresh clone 435def2 | Pass |
 | Audit immutability | paylink_app privileges | Pass |
+
+## Billers and fraud checks
+Esraa owns the mock billers, the biller adapters and their factory, the biller catalog, the fraud chain and load testing. Sharaf wrote this section from the repository and her ClickUp tasks on 19 December while she was unavailable. Esraa should review it before submission.
+
+### Mock billers
+Three standalone HTTP mocks reproduce each biller’s protocol. ElectroCo speaks REST, with EGP strings in v1 and signed minor units in v2. AquaCo speaks SOAP-style XML with AQ fault codes and a 2 to 4 second delay. TopUpNet accepts a payment and reports the result later by callback. Runtime switches reproduce the hard cases: delays, refusals, and late, missing, duplicate or conflicting callbacks.
+
+### Adapters, factory and catalog
+Each biller adapter translates its protocol into one gateway contract, and a factory resolves the adapter from the biller code. The HC8 test adds a GasCo biller through one adapter and one configuration entry, with no production edits. Administrators manage the catalog through CRUD endpoints, and payments to a disabled biller are rejected (FR-6).
+
+### Fraud chain
+A Chain of Responsibility runs the single-payment limit, daily limit, velocity and blocked-account checks in order. The first failing check rejects the payment with its reason, and a rejected payment frees any velocity slot it reserved. Velocity usage and account blocks persist in PostgreSQL.
+
+| Check | Evidence | Result |
+| --- | --- | --- |
+| Mocks, adapters, catalog, fraud | 13 spec files, 100 unit tests | Pass |
+| HC8 new biller | hard-case-hc8 e2e | Pass |
+| NFR-03 one biller down | nfr03-outage.mjs on 1c789fb | Pass |
+| NFR-02 100 payments/s | k6 on Docker Desktop | Not met |

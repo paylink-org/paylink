@@ -65,28 +65,29 @@ other status counts as an error.
 
 ## Result
 
-**Not executed at the target load yet.** No passing result is claimed.
+### NFR-02, 100 payments/s for 60 s (k6, `scripts/load-test.js`)
 
-The full run is blocked because the stack on `main` cannot serve payments yet:
+Measured on 19 December 2026 with Docker Compose on a Windows laptop (Docker Desktop), 1,500 funded customers, k6 2.4.0.
 
-- `POST /payments` returns **501 `NOT_CONFIGURED`**
-  (`CustomerDirectoryPort is not configured yet`): the orchestration ports in
-  `payment-processing/adapters/port-bindings.ts` are still bound to
-  `NotConfigured*` placeholders (wallet, fraud, fees, catalog, customer
-  directory, audit, ledger query).
-- The biller catalog is empty, so no biller is available to pay.
+| Build | Completed | 5xx (target < 5%) | p95 (target < 2 s) | Accepted rate |
+| --- | --- | --- | --- | --- |
+| main `ecea10b`, before #59 | 20 of 2,307 | 81% | 13.2 s | 18/s |
+| `4776625` (merged as `1c789fb` via #59) | 2,378 of 2,385 | **0.20%** | 9.4 s | 40/s |
+| same, PostgreSQL data on tmpfs (diagnostic only) | 5,643 | **0%** | 3.4 s | 88/s |
 
-A 5-second smoke run of the script on 2026-12-18 (20 payments/s, 100 requests)
-confirmed the script itself works: 100 of 100 requests got 501, so that run
-says nothing about capacity and is not recorded as a result.
+#59 removed a pool deadlock: the settle path read the payment and customer on a second connection while its transaction held one. The error criterion now passes. Throughput and p95 do not: during the run every waiting session is on `WALWrite`/`WalSync` at `COMMIT` (disk flush in the Docker Desktop VM) while CPU stays far from saturated, and with the data on tmpfs the same build reaches 88/s. **NFR-02 is not met on this machine.** The run should be repeated on a Linux host before a final verdict; the remaining gap is commit latency, so fewer commits per payment is the next lever.
 
-Once the Gate (#42) binds the real ports and the catalog is seeded, run the
-command above and paste the numbers from `result-<id>.json` here:
+### NFR-03, one biller down (`load-test/nfr03-outage.mjs`)
 
-| Metric                       | Value     |
-| ---------------------------- | --------- |
-| Executed at                  | _pending_ |
-| Sent / succeeded             | _pending_ |
-| Throughput (req/s)           | _pending_ |
-| Error rate                   | _pending_ |
-| Latency p50 / p95 / p99 (ms) | _pending_ |
+Run on main `1c789fb`, 19 December 2026. Each phase sends one payment per second to each biller for 20 s, each from its own funded customer. In the outage phase the ElectroCo mock answers after 60 s, past the 10 s `BILLER_TIMEOUT_MS`.
+
+| Phase / biller | Attempts | HTTP | Final state | p50 / max latency |
+| --- | --- | --- | --- | --- |
+| Baseline / ElectroCo | 20 | 201 ×20 | Completed ×20 | 0.4 / 1.3 s |
+| Baseline / AquaCo | 20 | 201 ×20 | Completed ×20 | 6.4 / 7.6 s |
+| Baseline / TopUpNet | 20 | 202 ×20 | Completed ×20 (callback) | 0.3 / 0.8 s |
+| ElectroCo down / ElectroCo | 20 | 502 ×20 | no payment created | 9.8 / 10.9 s |
+| ElectroCo down / AquaCo | 20 | 201 ×20 | Completed ×20 | 6.1 / 7.6 s |
+| ElectroCo down / TopUpNet | 20 | 202 ×20 | Completed ×20 (callback) | 0.3 / 1.5 s |
+
+**NFR-03 passes:** zero failures on the healthy billers during the outage, and their latency matches the baseline. ElectroCo fails at inquiry, before any hold is placed. AquaCo's 6 s is the mock's configured 2 to 4 s delay on both inquiry and payment.
