@@ -4,7 +4,7 @@
 
 PayLink is a simulated system where customers can use a wallet to pay electricity, water, and mobile bills. It also supports agents who make payments on behalf of customers. The interesting part is not just sending a payment: it is keeping the money correct when requests are repeated, two payments happen at once, a biller times out, or a callback arrives late.
 
-> **Project status:** Phase 1 — requirements, design, and DevOps foundation. The full payment features described below are **planned**, not yet claimed to be implemented.
+> **Project status:** Phase 2 implementation is complete for the implemented features listed below. Some Phase 2 integrations and access-control features are still explicitly identified as known gaps.
 
 ## At a glance
 
@@ -33,7 +33,7 @@ PayLink is a simulated system where customers can use a wallet to pay electricit
 | **CI** | GitHub Actions | Build, lint, and test changes |
 | **Diagrams** | PlantUML | Store editable architecture and design diagrams (`.puml`) |
 
-> **Confirmed team decisions:** NestJS + TypeScript, PostgreSQL, TypeORM (including migrations), Vitest, hexagonal modular monolith, Node.js 24.11.0, npm, PlantUML, an environment-configured port (`PORT`), a `GET /health` endpoint, and an `.env.example` template to add to the repository. These are agreed design choices, not claims that the code is already complete.
+> **Confirmed team decisions:** NestJS + TypeScript, PostgreSQL, TypeORM (including migrations), Vitest, hexagonal modular monolith, Node.js 24.11.0, npm, PlantUML, an environment-configured port (`PORT`), a `GET /health` endpoint, and a safe `.env.example` template. These decisions are implemented in the repository.
 
 ## How a payment works
 
@@ -51,7 +51,7 @@ PayLink is a simulated system where customers can use a wallet to pay electricit
 
 | Biller | Service | Integration style | Special behavior |
 | --- | --- | --- | --- |
-| **ElectroCo** | Electricity | REST / JSON | Immediate confirmation; an API v2 change is part of Phase 2 |
+| **ElectroCo** | Electricity | REST / JSON | Immediate confirmation; supports v1/v2 routing and v2 request signing |
 | **AquaCo** | Water | SOAP-style XML over HTTP | Slower responses and biller-specific error codes |
 | **TopUpNet** | Mobile top-up | REST / JSON + callback | Accepts a request first; sends the final result asynchronously |
 | **NetCo** *(optional)* | Internet | Daily CSV batch | No live inquiry; results arrive in a later file |
@@ -65,7 +65,7 @@ PayLink is a simulated system where customers can use a wallet to pay electricit
 - **Valid state transitions:** payment states follow the lecturer's specified state machine.
 - **Traceable actions:** monetary movements and administrative actions must be auditable.
 
-The detailed rules and acceptance criteria belong in [`docs/requirements.md`](docs/requirements.md) (a required Phase 1 deliverable).
+The detailed rules and acceptance criteria are recorded in [`docs/requirements.md`](docs/requirements.md).
 
 ## Current work and milestones
 
@@ -75,11 +75,11 @@ The detailed rules and acceptance criteria belong in [`docs/requirements.md`](do
 | **Phase 2** | **18 December 2026** | Working backend, mock integrations, tests, design patterns, architecture evolution, local deployment, and report/demo |
 | **Individual discussion** | From **19 December 2026** | Explain and modify part of the team's implementation individually |
 
-The team's internal target is **24 November 2026** for Phase 1, to leave a buffer before the official deadline.
+The Phase 1 team target was **24 November 2026**, before the official deadline.
 
-### Phase 1: what should run?
+### Phase 1: delivered foundation
 
-Phase 1 requires a **minimal running application and database**, not working payment flows. The skeleton connects to PostgreSQL through TypeORM, validates its configuration, and exposes database readiness at `GET /health`. Docker and the CI workflow are included.
+Phase 1 delivered the **running application and database skeleton**, not working payment flows. The skeleton connects to PostgreSQL through TypeORM, validates its configuration, and exposes database readiness at `GET /health`. Docker and the CI workflow are included.
 
 ## Getting started
 
@@ -146,7 +146,7 @@ curl http://localhost:3000/health
 
 This example uses the default `PORT=3000`; adjust it if overridden. The endpoint performs a database query with a two-second health-check timeout. It returns HTTP `200` on success and `503` when database access fails. It is a readiness check, not a process-only liveness check. If PostgreSQL is unavailable during initial startup, the application retries the connection a bounded number of times and exits unsuccessfully. Shutdown hooks close the database pool when Docker stops the API.
 
-> **Implementation status:** Database connectivity, health checks, simulated notifications and daily settlement reports are implemented. Payment Processing still needs to publish committed outcomes and replace the settlement simulator with wallet and ledger operations. Keep `.env`, real credentials and real personal data out of Git.
+> **Implementation status:** Database connectivity, health checks, payment processing, notifications and daily settlement reports are implemented. The reconciliation and settlement evidence currently includes a simulator; real wallet and ledger settlement operations remain part of the known implementation gaps. Keep `.env`, real credentials and real personal data out of Git.
 
 ### Database migrations
 
@@ -285,53 +285,63 @@ npm run test:e2e
 
 ## Repository guide
 
-This is the **intended** layout; some files will appear as team members complete their Phase 1 tasks.
+This is the repository layout as implemented.
 
 ```text
 .
 ├── README.md                    # You are here
-├── Dockerfile                   # Application container (Phase 1)
+├── Dockerfile                   # Application container
 ├── docker-compose.yml           # Start application + database
 ├── .env.example                 # Safe local configuration template
 ├── package.json                 # npm scripts and dependencies
 ├── package-lock.json            # npm lockfile for reproducible installs
+├── nest-cli.json                # NestJS build configuration
+├── tsconfig.json                # TypeScript configuration
+├── eslint.config.mjs            # ESLint configuration
+├── vitest.config.ts             # Unit-test configuration
+├── vitest.config.e2e.ts         # End-to-end-test configuration
+├── vitest.config.broker.ts      # Broker/outage-test configuration
 ├── .github/
-│   ├── workflows/
-│   │   └── ci.yml               # Build, lint, and test
-│   └── pull_request_template.md # PR review checklist (recommended)
+│   ├── workflows/ci.yml         # Build, lint, and test pipeline
+│   └── pull_request_template.md # PR review checklist
 ├── docs/
 │   ├── requirements.md          # User stories, NFRs, and ambiguities
-│   ├── project-baseline.md      # Shared decisions and vocabulary (team-approved draft)
-│   ├── prompt-log.md            # Required AI usage log
-│   ├── design/                  # Source diagrams, not screenshots
-│   └── adr/                     # Architecture decisions (later phase)
+│   ├── project-baseline.md      # Shared decisions and vocabulary
+│   ├── prompt-log.md            # AI-assisted work log
+│   ├── design/                  # Architecture, deployment, and domain diagrams
+│   └── adr/                     # Architecture decision records
+├── load-test/
+│   └── run.mjs                  # Load-test runner
+├── scripts/
+│   ├── deployment-smoke.mjs     # Deployment smoke checks
+│   └── load-test.js             # Load-test utilities
 ├── src/
-│   ├── app.module.ts             # Composition root
-│   ├── app.controller.ts         # Minimal application route
-│   ├── health/                   # Database readiness endpoint
-│   ├── common/                   # Shared types and framework-neutral helpers
-│   ├── config/                   # Environment validation
+│   ├── app.module.ts            # NestJS composition root
+│   ├── app.controller.ts        # Application root route
+│   ├── main.ts                  # HTTP application entry point
+│   ├── openapi.ts               # OpenAPI configuration
+│   ├── broker/                  # BullMQ jobs, workers, and publisher CLI
+│   ├── common/                  # Shared exact-money and framework-neutral helpers
+│   ├── config/                  # Environment and runtime configuration
+│   ├── database/                # TypeORM data source and migrations
+│   ├── health/                  # Database readiness endpoint
+│   ├── mock-billers/            # ElectroCo, AquaCo, and TopUpNet mocks
 │   ├── modules/
 │   │   ├── accounts-wallet/      # Accounts, wallets and ledger
 │   │   ├── biller-catalog/       # Biller and service configuration
-│   │   ├── payment-processing/   # Payment state machine and orchestration
 │   │   ├── biller-integration/   # Biller gateway and protocol adapters
 │   │   ├── fees-commissions/     # Fee and commission rules
 │   │   ├── fraud-checks/         # Limits, velocity and account blocks
+│   │   ├── payment-processing/   # Payment state machine and orchestration
 │   │   ├── notifications/        # SMS, email and push delivery
 │   │   ├── reconciliation/       # Settlement comparison and resolution
 │   │   └── audit/                # Immutable monetary and admin audit trail
-│   └── database/
-│       ├── data-source.ts        # Shared application/CLI connection
-│       ├── options.ts            # Shared connection options
-│       └── migrations/           # Versioned PostgreSQL migrations
-├── test/                        # Optional integration / end-to-end tests
-└── vitest.config.*              # Vitest configuration (when added)
+└── test/                        # End-to-end and broker integration tests
 ```
 
 ### Design artifacts
 
-Phase 1 includes a **use-case diagram**, **domain class diagram**, **two sequence diagrams** (pay a bill and refund a failed payment), **payment state diagram**, and **ER diagram**. These must be stored as **PlantUML source files (`.puml`)** under `docs/design/`.
+Phase 1 included a **use-case diagram**, **domain class diagram**, **two sequence diagrams** (pay a bill and refund a failed payment), **payment state diagram**, and **ER diagram**. These are stored as **PlantUML source files (`.puml`)** under `docs/design/`.
 
 The ER design includes a [detailed relational model](docs/design/er-diagram.puml), an [entity relationship overview](docs/design/er-overview.puml), and [mapping and validation notes](docs/design/er-design.md), including discrepancies found in the source documents.
 
@@ -339,7 +349,7 @@ The ER design includes a [detailed relational model](docs/design/er-diagram.puml
 
 With `DB_*` pointing to a PostgreSQL test database where the test user can create schemas, run the [HC5 and HC7 suite](test/payment-hard-cases.e2e-spec.ts) independently with `npm run test:e2e -- payment-hard-cases`. The full CI suite also discovers these cases.
 
-- **HC5** checks that a simulated payment stays Completed through four failed SMS attempts. The test publishes the outcome after the settlement transaction commits because the payment simulator does not yet publish events itself. Email and push succeed independently.
+- **HC5** checks that a payment stays Completed through four failed SMS attempts. Email and push delivery remain independent of payment state.
 - **HC7** checks the saved support report and payment history after importing and replaying a settlement that lists a Failed payment. It covers both an exact amount and a one-piaster mismatch.
 
 Run `npm run lint:check` to check source files, tests, and JavaScript/TypeScript configuration files with ESLint. It does not modify files and fails on errors or warnings. `npm run lint` runs the same check; `npm run lint:fix` applies available automatic fixes. Prettier remains responsible for formatting.
@@ -355,12 +365,12 @@ The terminal shows the coverage breakdown. Open `coverage/index.html` for the HT
 - **Runtime and tooling:** use Node.js **24.11.0**, install dependencies with **npm**, and commit `package-lock.json` for reproducible installs.
 - **Database schema:** use **TypeORM migrations**, checked into Git; do not rely on automatic schema synchronization.
 - **Testing framework:** Vitest. NestJS often scaffolds Jest by default, so the project should explicitly configure Vitest rather than assuming the generated test setup already uses it.
-- **Phase 1 target:** GitHub Actions builds, lints, and runs at least one test **on every push**.
-- **Later:** extend CI with image builds and the required local deployment checks.
+- **CI:** GitHub Actions builds, lints, type-checks and runs the unit, database and end-to-end suites.
+- **Deployment:** Docker Compose provides the local application, PostgreSQL, Redis and mock-biller services.
 - **Phase 2 quality goals:** at least **70% domain-logic line coverage**, and automated tests for all **eight hard cases** in the brief.
 - **Release tags:** `phase-1` and `final`. The lecturer grades the repository content **at the relevant tag**, not commits added afterward.
 
-Before creating `phase-1`, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
+Before release, verify that a teammate can clone the repository and start the app with `docker compose up --build` without creating `.env`, reach `GET /health`, and see a **green CI run for the tag**.
 
 
 ## Pattern-to-folder table
@@ -376,7 +386,7 @@ Before creating `phase-1`, verify that a teammate can clone the repository and s
 
 - **Primary source:** *PayLink Year Work Project - Student Brief* (provided by the professor).
 - **Team execution plan:** *PayLink_Phase1_Task_Plan* (work allocation and internal deadlines).
-- **Requirements:** [`docs/requirements.md`](docs/requirements.md) — to be completed in Phase 1.
+- **Requirements:** [`docs/requirements.md`](docs/requirements.md).
 - **Designs:** [`docs/design/`](docs/design/) — source diagrams.
 - **AI log:** [`docs/prompt-log.md`](docs/prompt-log.md) — team-owned.
 - **Project baseline:** [`docs/project-baseline.md`](docs/project-baseline.md).
